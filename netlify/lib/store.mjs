@@ -7,7 +7,7 @@ const loja = name => () => getStore({ name, consistency: 'strong' });
 // Um registro por coisa. Duas pessoas lançando ao mesmo tempo escrevem em registros
 // diferentes, então nada se sobrescreve.
 //   racha:        {grupo}/meta, {grupo}/m/{pessoa}, {grupo}/a/{convite}, {grupo}/e/{lançamento}
-//   racha-contas: cfg, acc/{conta}, mail/{hash}, sess/{conta}/{hash}, mem/{conta}/{grupo}, link/{hash}, chal/{id}, lim/{hash}, log/{quando}
+//   racha-contas: cfg, acc/{conta}, mail/{hash}, sess/{conta}/{hash}, mem/{conta}/{grupo}, link/{hash}, lim/{hash}, log/{quando}
 export const live = loja('racha');
 export const contas = loja('racha-contas');
 export const photos = loja('racha-comprovantes'); // gravadas uma vez, nunca alteradas
@@ -38,7 +38,7 @@ function cofre(st, prefixo, copia) {
   const get = key => st().get(key, { type: 'json' });
   return { put, change, get };
 }
-// Convite, sessão e link de acesso não vão para o backup.
+// Convite, sessão e link de senha não vão para o backup.
 export const G = cofre(live, '', (k, o) => k.split('/')[1] === 'a' ? null : o);
 export const C = cofre(contas, 'contas/', (k, o) => /^(acc|mem|cfg)/.test(k) ? o : null);
 

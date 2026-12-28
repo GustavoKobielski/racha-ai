@@ -21,7 +21,7 @@ const convite = () => ({ inv: rid(20), exp: Date.now() + 7 * DIA });
 const vale = i => i?.inv && i.exp > Date.now();
 const porConvite = (d, inv) => typeof inv === 'string' && inv.length === 20 ? ativos(d).find(m => !m.uid && vale(d.inv[m.id]) && d.inv[m.id].inv === inv) : null;
 const view = (d, me, u) => ({
-  id: d.meta.id, name: d.meta.name, admin: d.meta.admin, closed: d.meta.closed || null, v: d.v, me, user: { name: u.name, email: u.email, role: u.role, keys: (u.keys || []).length },
+  id: d.meta.id, name: d.meta.name, admin: d.meta.admin, closed: d.meta.closed || null, v: d.v, me, user: { name: u.name, email: u.email, role: u.role },
   members: d.members.map(m => ({ id: m.id, name: m.name, color: m.color, pix: m.pix, pixAt: m.pixAt, gone: m.gone, claimed: !!m.uid, ...(me === d.meta.admin && !m.gone && !m.uid && vale(d.inv[m.id]) && { inv: d.inv[m.id].inv, exp: d.inv[m.id].exp }) })),
   entries: d.entries.map(({ log, ...e }) => e),
   log: [d.meta, ...d.members, ...d.entries].flatMap(o => (o.log || []).map(l => ({ ...l, e: o.kind ? o.id : undefined }))).sort((a, b) => b.t - a.t).slice(0, 400),
@@ -147,14 +147,14 @@ async function painelAdm() {
   const metas = await lerTodos(live, Object.keys(gs).map(g => g + '/meta'));
   return {
     open: c.open, now: n,
-    users: accs.map(([, u]) => u).filter(u => !u.deleted).map(u => ({ id: u.id, name: u.name, about: u.about, email: u.email, role: u.role, blocked: !!u.blocked, pede: u.pede || null, keys: (u.keys || []).length, at: u.at, groups: por[u.id]?.g || 0, devices: por[u.id]?.d || 0, seen: por[u.id]?.seen || null })).sort((a, b) => (b.seen || b.at) - (a.seen || a.at)),
+    users: accs.map(([, u]) => u).filter(u => !u.deleted).map(u => ({ id: u.id, name: u.name, about: u.about, email: u.email, role: u.role, blocked: !!u.blocked, pede: u.pede || null, at: u.at, groups: por[u.id]?.g || 0, devices: por[u.id]?.d || 0, seen: por[u.id]?.seen || null })).sort((a, b) => (b.seen || b.at) - (a.seen || a.at)),
     groups: metas.map(([k, m]) => ({ id: m.id, name: m.name, at: m.at, closed: !!m.closed, ...gs[m.id] })).sort((a, b) => b.at - a.at),
     events: (await lerTodos(contas, logs.sort().slice(0, 150))).map(([, e]) => e),
   };
 }
 const adm = {
-  async 'user.link'(ctx, u, a) { const t = await K.novoLink(a.id); await K.evento(ctx, 'adm', `gerou um link de acesso para ${a.name}`, u); return { token: t, name: a.name }; },
-  async 'user.keys'(ctx, u, a) { await C.change('acc/' + a.id, x => ({ ...x, keys: [] })); await K.derruba(a.id); await K.evento(ctx, 'adm', `zerou os acessos de ${a.name}`, u); },
+  async 'user.link'(ctx, u, a) { const t = await K.novoLink(a.id); await K.evento(ctx, 'adm', `gerou link de senha nova para ${a.name}`, u); return { token: t, name: a.name }; },
+  async 'user.logout'(ctx, u, a) { await K.derruba(a.id); await K.evento(ctx, 'adm', `desconectou ${a.name} de todos os aparelhos`, u); },
   async 'user.block'(ctx, u, a, o) { await C.change('acc/' + a.id, x => ({ ...x, blocked: o.on ? Date.now() : null })); if (o.on) await K.derruba(a.id); await K.evento(ctx, 'adm', `${o.on ? 'bloqueou' : 'desbloqueou'} ${a.name}`, u); },
   async 'user.role'(ctx, u, a, o) { await C.change('acc/' + a.id, x => ({ ...x, role: o.on ? 'admin' : 'user' })); await K.derruba(a.id); await K.evento(ctx, 'adm', `${o.on ? 'deu' : 'tirou'} administração ${o.on ? 'para' : 'de'} ${a.name}`, u); },
   'user.delete': (ctx, u, a) => K.apagaConta(ctx, a, u),
@@ -180,16 +180,15 @@ async function handle(req, ctx) {
   // ----- entrar e criar conta
   if (rota === 'me' && !post) { if (u) return json(await euTudo(u)); const c = await K.cfg(); return json({ anon: true, setup: c.setup, open: c.open }); }
   if (rota === 'auth/setup' && post) { const n = await K.primeiroAdm(ctx, b); return json({ ...await euTudo(n), code: await K.novoCodigo(ctx, n) }, 201, await K.sessao(ctx, n)); }
-  if (rota === 'auth/pk/begin' && post) { await K.limite('ip-' + ctx.ip, 60, 10 * MIN); return json(await K.pedeChave(ctx, b.sudo ? u || bad('Entre de novo.') : null)); }
-  if (rota === 'auth/pk/login' && post) { const n = await K.entra(ctx, b); if (u) await contas().delete(u.key); return json(await euTudo(n), 200, await K.sessao(ctx, n)); }
+  if (rota === 'auth/login' && post) { const n = await K.entra(ctx, b); if (u) await contas().delete(u.key); return json(await euTudo(n), 200, await K.sessao(ctx, n)); }
   if (rota === 'auth/ask' && post) { await K.pedeAcesso(ctx, b.email); return json({ ok: true }); }
   if (rota === 'auth/recover' && post) { const n = await K.recupera(ctx, b); return json({ ...await euTudo(n), code: await K.novoCodigo(ctx, n) }, 200, await K.sessao(ctx, n)); }
   if (rota === 'auth/link') {
-    await K.limite('link-' + ctx.ip, 30, 60 * MIN); if (!post) return json({ name: (await K.verLink(url.searchParams.get('t'))).name });
-    const n = await K.usaLink(ctx, b.token); return json(await euTudo(n), 200, await K.sessao(ctx, n));
+    await K.limite('link-' + ctx.ip, 30, 60 * MIN); if (!post) { const n = await K.verLink(url.searchParams.get('t')); return json({ name: n.name, email: n.email }); }
+    const n = await K.usaLink(ctx, b.token, b.password); return json(await euTudo(n), 200, await K.sessao(ctx, n));
   }
   if (rota === 'auth/signup' && post) {
-    await K.limite('criar-' + ctx.ip, 15, 60 * MIN);
+    await K.limite('criar-' + ctx.ip, 40, 60 * MIN);
     if (b.inv) { if (!porConvite(await load(String(b.gid || '')), b.inv)) throw new Err(404, 'Esse convite não vale mais. Peça outro para quem administra o grupo.'); }
     else if (!(await K.cfg()).open) throw new Err(403, 'O cadastro é só por convite.');
     const n = await K.criaConta(ctx, b); if (b.inv) await entraNoGrupo(ctx, n, b.gid, b.inv);
@@ -207,11 +206,9 @@ async function handle(req, ctx) {
 
   // ----- minha conta
   if (rota === 'auth/logout' && post) { await contas().delete(u.key); return json({ ok: true }, 200, K.cookie('', 0)); }
-  if (rota === 'auth/pk/sudo' && post) { await K.confirma(ctx, u, b); return json({ ok: true }); }
-  if (rota === 'auth/pk/new-begin' && post) return json(await K.chaveNova(ctx, u));
+  if (rota === 'auth/confirm' && post) { await K.confirma(ctx, u, b.password); return json({ ok: true }); }
+  if (rota === 'auth/password' && post) { K.precisaConfirmar(u); await K.trocaSenha(ctx, u, b.password); return json({ ok: true }, 200, await K.sessao(ctx, u)); }
   const eu = async (h = {}) => json(await euTudo(await C.get('acc/' + u.id)), 200, h);
-  if (rota === 'auth/pk/new' && post) { await K.guardaChave(ctx, u, b); return eu(); }
-  if (rota === 'auth/pk/remove' && post) { await K.tiraChave(ctx, u, b.id); return eu(); }
   if (rota === 'auth/code' && post) { K.soAdm(u); K.precisaConfirmar(u); return json({ code: await K.novoCodigo(ctx, u) }); }
   if (rota === 'me' && post) { await K.trocaDados(ctx, u, b); return eu(); }
   if (rota === 'me/pix' && post) { K.precisaConfirmar(u); await K.salvaPix(ctx, u, b); return eu(); }

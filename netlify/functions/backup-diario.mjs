@@ -9,7 +9,7 @@ export default async () => {
     if (g !== 'contas') { const d = await readGroup(g); if (d) { const { inv, ...s } = d; await saved().setJSON(`fotos/${g}/${day}`, { ...s, members: s.members.map(({ pix, ...m }) => m) }); } }
     console.log(g.slice(0, 6), day, JSON.stringify(r));
   } catch (e) { console.error('backup diário', g.slice(0, 6), e); }
-  for (const [k, v] of await lerTodos(contas, (await Promise.all(['sess/', 'link/', 'chal/', 'lim/'].map(p => listar(contas, p)))).flat())) if ((v.exp || v.t0 + 864e5) < now) await contas().delete(k);
+  for (const [k, v] of await lerTodos(contas, (await Promise.all(['sess/', 'link/', 'lim/'].map(p => listar(contas, p)))).flat())) if ((v.exp || v.t0 + 864e5) < now) await contas().delete(k);
   for (const k of await listar(contas, 'log/')) if (9e15 - Number(k.slice(4, 20)) < now - 180 * 864e5) await contas().delete(k);
 };
 export const config = { schedule: '0 8 * * *' };

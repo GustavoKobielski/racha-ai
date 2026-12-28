@@ -1,7 +1,7 @@
-import { randomBytes, createHash } from 'node:crypto';
-import { generateRegistrationOptions, verifyRegistrationResponse, generateAuthenticationOptions, verifyAuthenticationResponse } from '@simplewebauthn/server';
+import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
+import { promisify } from 'node:util';
 import { Err, C, G, contas, listar, lerTodos, apagaCopias } from './store.mjs';
-import { problema, problemaEmail, arruma, REGRA } from '../../public/texto.js';
+import { problema, problemaEmail, problemaSenha, arruma, REGRA } from '../../public/texto.js';
 import { normalizePix } from '../../public/calc.js';
 
 export const sha = s => createHash('sha256').update(s).digest('hex');
@@ -10,43 +10,31 @@ export const bad = m => { throw new Err(400, m); };
 export const texto = (v, regra) => { const p = problema(v, REGRA[regra]); if (p) bad(p); return arruma(v); };
 const DIA = 864e5, MIN = 6e4, IDLE = 60 * DIA, MAXS = 180 * DIA, SUDO = 15 * MIN;
 
-// ---- sem senha. A pessoa entra com a chave de acesso do aparelho (Face ID, digital ou bloqueio
-// de tela). Aqui fica só a chave pública: se este banco vazasse, não serviria para entrar.
-const RP = 'Racha Aí', b64 = b => Buffer.from(b).toString('base64url');
+// ---- senha: scrypt com custo dentro do recomendado pela OWASP (32 MiB, p=3)
+const kdf = promisify(scrypt), CUSTO = { N: 2 ** 15, r: 8, p: 3, maxmem: 64 * 2 ** 20 };
+const hash = async pw => { const s = randomBytes(16).toString('hex'); return { s, h: (await kdf(pw.normalize('NFKC'), s, 32, CUSTO)).toString('hex') }; };
+const FALSO = { s: '0'.repeat(32), h: '0'.repeat(64) };
+const confere = async (a, pw) => timingSafeEqual(await kdf(String(pw ?? '').slice(0, 128).normalize('NFKC'), a.s, 32, CUSTO), Buffer.from(a.h, 'hex'));
+// Só os 5 primeiros caracteres do hash saem daqui; a senha nunca é enviada. Se o serviço cair, segue sem ele.
+async function vazou(pw) {
+  try {
+    const h = createHash('sha1').update(pw).digest('hex').toUpperCase(), r = await fetch('https://api.pwnedpasswords.com/range/' + h.slice(0, 5), { headers: { 'Add-Padding': 'true' }, signal: AbortSignal.timeout(1500) });
+    return r.ok && (await r.text()).split('\n').some(l => { const [x, n] = l.trim().split(':'); return x === h.slice(5) && +n > 0; });
+  } catch { return false; }
+}
+const VAZOU = 'Essa senha já apareceu em vazamentos na internet. Escolha outra.';
+async function senhaNova(pw, quem) { const p = problemaSenha(pw, quem); if (p) bad(p); if (await vazou(pw)) bad(VAZOU); return hash(pw); }
+
 export const email = v => { v = String(v ?? '').trim().toLowerCase(); const p = problemaEmail(v); if (p) bad(p); return v; };
 const ekey = m => 'mail/' + sha(m);
-const desafio = async (uid, c) => { const id = rid(20); await C.put('chal/' + id, { uid, c, exp: Date.now() + 5 * MIN }); return id; };
-async function gasta(id, uid) { // cada desafio vale uma vez
-  const k = 'chal/' + (/^[a-z2-9]{20}$/.test(id || '') ? id : 'x'); let r; await C.change(k, o => { r = o && !o.usado && o.exp > Date.now() ? o : null; return r ? { ...o, usado: true } : null; });
-  if (!r || r.uid !== uid) throw new Err(400, 'Demorou demais. Tente de novo.'); return r.c;
-}
-export async function chaveNova(ctx, u) {
-  if (u.keys?.length) precisaConfirmar(u);
-  const o = await generateRegistrationOptions({ rpName: RP, rpID: ctx.url.hostname, userName: u.email, userDisplayName: u.name, userID: new TextEncoder().encode(u.id), attestationType: 'none', excludeCredentials: (u.keys || []).map(k => ({ id: k.id, transports: k.transports })), authenticatorSelection: { residentKey: 'required', userVerification: 'required' } });
-  return { cid: await desafio('n-' + u.id, o.challenge), options: o };
-}
-export async function guardaChave(ctx, u, b) {
-  if (u.keys?.length) precisaConfirmar(u);
-  const c = await gasta(b.cid, 'n-' + u.id); let v; try { v = await verifyRegistrationResponse({ response: b.cred, expectedChallenge: c, expectedOrigin: ctx.url.origin, expectedRPID: ctx.url.hostname, requireUserVerification: true }); } catch (e) { console.warn('chave', e?.message); }
-  if (!v?.verified) bad('Não deu para ativar neste aparelho. Tente de novo.');
-  const k = v.registrationInfo.credential, novo = { id: k.id, pk: b64(k.publicKey), counter: k.counter, transports: k.transports, de: aparelho(ctx.req), at: Date.now() };
-  await C.change('acc/' + u.id, a => ({ ...a, keys: [...(a.keys || []).filter(x => x.id !== k.id), novo].slice(-10) })); await marcaConfirmado(u); await evento(ctx, 'chave', 'ativou o acesso por Face ID ou digital', u);
-}
-// options sem lista de chaves: a resposta é igual para qualquer pessoa, então não revela quem tem conta
-export async function pedeChave(ctx, u) { const o = await generateAuthenticationOptions({ rpID: ctx.url.hostname, userVerification: 'required', ...(u && { allowCredentials: (u.keys || []).map(k => ({ id: k.id, transports: k.transports })) }) }); return { cid: await desafio(u ? 'c-' + u.id : 'entrar', o.challenge), options: o }; }
-async function confereChave(ctx, b, quem, so) {
-  const c = await gasta(b.cid, quem), h = b.cred?.response?.userHandle, uid = so || (typeof h === 'string' ? Buffer.from(h, 'base64url').toString() : ''), u = /^[a-z2-9]{10}$/.test(uid) ? await C.get('acc/' + uid) : null, k = u && !u.deleted && u.keys?.find(x => x.id === b.cred?.id); let v;
-  if (k) try { v = await verifyAuthenticationResponse({ response: b.cred, expectedChallenge: c, expectedOrigin: ctx.url.origin, expectedRPID: ctx.url.hostname, requireUserVerification: true, credential: { id: k.id, publicKey: Buffer.from(k.pk, 'base64url'), counter: k.counter, transports: k.transports } }); } catch (e) { console.warn('chave', e?.message); }
-  if (!v?.verified) { await evento(ctx, 'erro', 'tentou entrar com uma chave que não vale', k ? u : null); throw new Err(401, 'Essa chave de acesso não vale mais. Peça um link de acesso.'); }
-  if (v.authenticationInfo.newCounter !== k.counter) await C.change('acc/' + u.id, a => ({ ...a, keys: a.keys.map(x => x.id === k.id ? { ...x, counter: v.authenticationInfo.newCounter } : x) }));
-  return u;
-}
 
 // ---- limites. Conta a tentativa ANTES de conferir, então disparar várias juntas não ajuda.
 export async function limite(nome, max, janela, msg = 'Muitas tentativas. Espere alguns minutos.') {
   let passou; await C.change('lim/' + sha(nome).slice(0, 32), o => { const n = Date.now(); if (!o || o.exp < n) o = { n: 0, exp: n + janela }; passou = o.n >= max; return passou ? null : { ...o, n: o.n + 1 }; });
   if (passou) throw new Err(429, msg);
 }
+
+const zera = nome => contas().delete('lim/' + sha(nome).slice(0, 32));
 
 // ---- registro de segurança (o endereço de internet é guardado pela metade)
 const aparelho = req => { const u = req.headers.get('user-agent') || ''; return /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android' : /Macintosh/.test(u) ? 'Mac' : /Windows/.test(u) ? 'Windows' : 'Outro aparelho'; };
@@ -72,16 +60,14 @@ export async function quem(req) {
   return { ...u, key, sudo: s.sudo > n };
 }
 export const derruba = async (uid, menos) => { for (const k of await listar(contas, `sess/${uid}/`)) if (k !== menos) await contas().delete(k); };
-// Ação sensível: confirma de novo com o rosto ou a digital. Sem chave ainda, pede para ativar.
-export const precisaConfirmar = u => { if (!u.sudo) throw new Err(403, 'Confirme que é você para continuar.', u.keys?.length ? 'confirmar' : 'semchave'); };
-const marcaConfirmado = u => C.change(u.key, s => s && { ...s, sudo: Date.now() + SUDO });
+export const precisaConfirmar = u => { if (!u.sudo) throw new Err(403, 'Confirme a sua senha para continuar.', 'senha'); };
 export const soAdm = u => { if (u?.role !== 'admin') throw new Err(404, 'Endereço não encontrado.'); };
 
 // ---- contas
-export const publico = u => ({ id: u.id, name: u.name, about: u.about, email: u.email, role: u.role, pix: u.pix || null, rec: !!u.rec, keys: (u.keys || []).map(k => ({ id: k.id, de: k.de, at: k.at })) });
+export const publico = u => ({ id: u.id, name: u.name, about: u.about, email: u.email, role: u.role, pix: u.pix || null, rec: !!u.rec });
 export async function cfg() { const c = await C.get('cfg'); return { open: !!c?.open, setup: !c?.admin || !await contas().getMetadata('acc/' + c.admin), c }; }
 export async function criaConta(ctx, b, role = 'user', id = rid(10)) {
-  const name = texto(b.name, 'conta'), about = texto(b.about, 'sobre'), mail = email(b.email), u = { id, email: mail, name, about, role, pix: null, keys: [], at: Date.now() };
+  const name = texto(b.name, 'conta'), about = texto(b.about, 'sobre'), mail = email(b.email), pw = await senhaNova(b.password, { email: mail, nome: name }), u = { id, email: mail, name, about, role, pix: null, at: Date.now(), pw };
   if (!await C.put(ekey(mail), { uid: id }, { onlyIfNew: true })) bad('Esse e-mail já tem conta. Entre com ela.');
   try { await C.put('acc/' + id, u, { onlyIfNew: true }); } catch (e) { await contas().delete(ekey(mail)); throw e; }
   await evento(ctx, 'conta', 'criou a conta', u); return u;
@@ -95,36 +81,55 @@ export async function trocaDados(ctx, u, b) {
 export async function primeiroAdm(ctx, b) {
   if (!(await cfg()).setup) throw new Err(404, 'Endereço não encontrado.');
   await limite('setup-' + ctx.ip, 10, 10 * MIN);
-  const id = rid(10); texto(b.name, 'conta'); texto(b.about, 'sobre'); email(b.email);
+  const id = rid(10); texto(b.name, 'conta'); texto(b.about, 'sobre'); const ps = problemaSenha(b.password, { email: email(b.email), nome: b.name }); if (ps) bad(ps);
   // só um pedido vence, mesmo que cheguem dois juntos
   let ok; await C.change('cfg', c => { ok = !c?.admin || Date.now() - c.at > MIN; return ok ? { open: false, ...c, admin: id, at: Date.now() } : null; });
   if (!ok) throw new Err(409, 'O administrador acabou de ser criado em outro aparelho.');
   return criaConta(ctx, b, 'admin', id);
 }
-const podeEntrar = async (ctx, u) => { if (u.blocked) { await evento(ctx, 'erro', 'tentou entrar com a conta bloqueada', u); throw new Err(403, 'Essa conta está bloqueada. Fale com quem administra o app.'); } await evento(ctx, 'entrada', 'entrou', u); return u; };
-export async function entra(ctx, b) { await limite('ip-' + ctx.ip, 60, 10 * MIN); return podeEntrar(ctx, await confereChave(ctx, b, 'entrar')); }
-export async function confirma(ctx, u, b) { await limite('conf-' + u.id, 15, 10 * MIN); await confereChave(ctx, b, 'c-' + u.id, u.id); await marcaConfirmado(u); }
-export async function tiraChave(ctx, u, id) { precisaConfirmar(u); await C.change('acc/' + u.id, a => ({ ...a, keys: (a.keys || []).filter(k => k.id !== id) })); await evento(ctx, 'chave', 'removeu um acesso por Face ID ou digital', u); }
+const liberado = async (ctx, u) => { if (u.blocked) { await evento(ctx, 'erro', 'tentou entrar com a conta bloqueada', u); throw new Err(403, 'Essa conta está bloqueada. Fale com quem administra o app.'); } await evento(ctx, 'entrada', 'entrou', u); return u; };
+export async function entra(ctx, b) {
+  const m = String(b.email || '').trim().toLowerCase().slice(0, 254), par = `par-${m}-${ctx.ip}`;
+  await limite('ip-' + ctx.ip, 60, 10 * MIN); await limite(par, 6, 10 * MIN); await limite('alvo-' + m, 40, 60 * MIN);
+  const uid = problemaEmail(m) ? null : (await C.get(ekey(m)))?.uid, u = uid ? await C.get('acc/' + uid) : null, vale = u && !u.deleted;
+  const ok = await confere(vale ? u.pw : FALSO, b.password); // mesmo tempo de resposta com e-mail que não existe
+  if (!vale || !ok) { await evento(ctx, 'erro', 'errou a senha', vale ? u : null); throw new Err(401, 'E-mail ou senha errados.'); }
+  await zera(par); return liberado(ctx, u);
+}
+export async function confirma(ctx, u, pw) {
+  await limite('conf-' + u.id, 8, 10 * MIN);
+  if (!await confere(u.pw, pw)) { await evento(ctx, 'erro', 'errou a senha na confirmação', u); throw new Err(401, 'Senha errada.', 'errada'); }
+  await C.change(u.key, s => s && { ...s, sudo: Date.now() + SUDO });
+}
+export async function trocaSenha(ctx, u, nova) {
+  const pw = await senhaNova(nova, { email: u.email, nome: u.name }); await C.change('acc/' + u.id, a => ({ ...a, pw, pede: null })); await derruba(u.id);
+  for (const [k, r] of await lerTodos(contas, await listar(contas, 'link/'))) if (r.uid === u.id) await contas().delete(k);
+  await evento(ctx, 'senha', 'trocou a senha', u);
+}
 
-// Link de acesso: quem administra manda para a pessoa quando ela troca de celular. 24 h, uso único.
+// Link de senha nova: quem administra manda para a pessoa que esqueceu. 24 h, uso único.
 export async function novoLink(uid) { const t = rid(26); await C.put('link/' + sha(t), { uid, exp: Date.now() + DIA }); return t; }
-const linkMorto = () => { throw new Err(404, 'Esse link de acesso não vale mais. Peça outro para quem administra o app.'); };
+const linkMorto = () => { throw new Err(404, 'Esse link não vale mais. Peça outro para quem administra o app.'); };
 export async function verLink(t) { const r = /^[a-z2-9]{26}$/.test(t || '') ? await C.get('link/' + sha(t)) : null, u = r && !r.usado && r.exp > Date.now() ? await C.get('acc/' + r.uid) : null; return !u || u.deleted || u.blocked ? linkMorto() : u; }
-export async function usaLink(ctx, t) { const u = await verLink(t); let ok; await C.change('link/' + sha(t), r => { ok = r && !r.usado; return ok ? { ...r, usado: Date.now() } : null; }); if (!ok) linkMorto(); await C.change('acc/' + u.id, a => a.pede ? { ...a, pede: null } : null); await evento(ctx, 'entrada', 'entrou com link de acesso', u); return u; }
-// "Pedir acesso": só acende um aviso no painel. A resposta é igual exista ou não a conta.
+export async function usaLink(ctx, t, nova) {
+  const u = await verLink(t), p = problemaSenha(nova, { email: u.email, nome: u.name }); if (p) bad(p); if (await vazou(nova)) bad(VAZOU); // senha ruim não gasta o link
+  let ok; await C.change('link/' + sha(t), r => { ok = r && !r.usado; return ok ? { ...r, usado: Date.now() } : null; }); if (!ok) linkMorto();
+  await trocaSenha(ctx, u, nova); return u;
+}
+// "Esqueci a senha": só acende um aviso no painel. A resposta é igual exista ou não a conta.
 export async function pedeAcesso(ctx, m) {
   m = email(m); await limite('pede-' + ctx.ip, 10, 60 * MIN); await limite('pedem-' + m, 5, 60 * MIN);
-  const i = await C.get(ekey(m)); if (i) { const u = await C.change('acc/' + i.uid, a => a.deleted || a.blocked ? null : { ...a, pede: Date.now() }); await evento(ctx, 'pedido', 'pediu um link de acesso', u); }
+  const i = await C.get(ekey(m)); if (i) { const u = await C.change('acc/' + i.uid, a => a.deleted || a.blocked ? null : { ...a, pede: Date.now() }); await evento(ctx, 'pedido', 'esqueceu a senha e pediu um link', u); }
 }
-// Código de recuperação: a saída de quem administra se perder o aparelho
-export async function novoCodigo(ctx, u) { const c = rid(20); await C.change('acc/' + u.id, a => ({ ...a, rec: sha(c) })); await evento(ctx, 'chave', 'gerou um código de recuperação', u); return c.match(/.{5}/g).join('-'); }
+// Código de recuperação: a saída de quem administra se esquecer a senha
+export async function novoCodigo(ctx, u) { const c = rid(20); await C.change('acc/' + u.id, a => ({ ...a, rec: sha(c) })); await evento(ctx, 'senha', 'gerou um código de recuperação', u); return c.match(/.{5}/g).join('-'); }
 export async function recupera(ctx, b) {
   const m = email(b.email); await limite('rec-' + ctx.ip, 8, 60 * MIN); // limite só por endereço: por e-mail, um estranho travaria a volta do dono
  
   const i = await C.get(ekey(m)), h = sha(String(b.code || '').toLowerCase().replace(/[^a-z0-9]/g, '')); let u = null;
   if (i) await C.change('acc/' + i.uid, a => { if (!a.rec || a.rec !== h || a.deleted) return null; u = a; return { ...a, rec: null }; });
   if (!u) { await evento(ctx, 'erro', 'errou o código de recuperação', i ? await C.get('acc/' + i.uid) : null); throw new Err(401, 'E-mail ou código errados.'); }
-  return podeEntrar(ctx, u);
+  return liberado(ctx, u);
 }
 
 export const grupos = async uid => (await lerTodos(contas, await listar(contas, `mem/${uid}/`))).filter(([, m]) => !m.left).map(([k, m]) => ({ gid: k.split('/')[2], mid: m.mid }));

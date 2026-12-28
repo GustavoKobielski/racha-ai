@@ -1,5 +1,5 @@
 import { brl, computeShares, checkPayers, paidBy, balances, settle, pixCode } from './calc.js';
-import { app, $, esc, store, hora, Net, api, toast, confirma, copiar, mandar, barra, formularios, cliques, estaOcupado, quando, ofereceChave, ROSTO, temChave, rostoAqui } from './base.js';
+import { app, $, esc, store, hora, Net, api, toast, confirma, copiar, mandar, barra, formularios, cliques, estaOcupado, quando } from './base.js';
 import { casa, formEntrar, formCriar, fazLogin, lerCriar, lembra, AJUDA } from './conta.js';
 import { entende } from './rapido.js';
 import { ic } from './icons.js';
@@ -151,7 +151,6 @@ const V = {
     ${mesa(ord, centro, id => `<button data-a="ir" data-h="pessoa-${id}" aria-label="Painel de ${esc(M(id).name)}, saldo ${sinal(b[id].bal)}">${av(id)}<span><span class="corta">${esc(M(id).name)}</span><b>${b[id].bal ? sinal(b[id].bal) : 'quite'}</b></span></button>`)}</section>
     <main class="pag">${avisos()}${S.closed ? `<div class="aviso">${ic('ok')}<span>Grupo encerrado. Falta só acertar o que ficou.</span></div>` : ''}
     ${S.closed ? '' : `<form data-f="rapido" class="rapido"><label for="rap"><h2>O que você pagou?</h2></label><div class="linha"><input type="text" id="rap" maxlength="160" placeholder="cerveja 80" autocomplete="off" enterkeyhint="go"><button class="btn am" aria-label="Registrar">${ic('mais')}</button></div><p class="mut peq" id="rapd">${dicaRapida('')}</p></form>`}
-    ${S.user.keys && rostoAqui() || !temChave() ? '' : `<div class="aviso"><span class="cresce">Ative o ${ROSTO} para não perder o acesso se sair ou trocar de celular.</span><button class="txt" data-a="ativa">Ativar</button></div>`}
     ${er.length ? `<div class="aviso erro"><span class="cresce">${er.length === 1 ? `Avisaram que tem erro em <b>${esc(er[0].desc || 'um acerto')}</b>.` : `Tem ${er.length} lançamentos marcados com erro.`}</span><a class="txt" href="#${er.length === 1 ? 'gasto-' + esc(er[0].id) : 'gastos'}">Ver</a></div>` : ''}
     ${ult.length ? `<section><div class="cab"><h2>O que a galera registrou</h2><a class="txt" href="#gastos">Ver tudo</a></div>${nv ? `<p class="mut">${nv} ${nv > 1 ? 'novidades' : 'novidade'} desde a sua última visita.</p>` : ''}<ul class="lista">${ult.map(e => linhaE(e)).join('')}</ul></section>` : ''}
     ${meus.length ? `<section><div class="cab"><h2>Para você acertar</h2></div><div class="acertos">${meus.map(cartao).join('')}</div></section>` : es.length ? `<p class="vazio">Você não tem nada para acertar agora.</p>` : ''}
@@ -346,9 +345,8 @@ const A = {
   recarrega: () => location.reload(), voltar, ir: d => ir(d.h), tentar: async () => { await refresh(true); toast(out.length ? 'Ainda sem internet.' : 'Tudo salvo no servidor.'); },
   descartar: d => { out = out.filter(o => o.id !== d.id); saveOut(); render(true, true); },
   abre: d => { F.ab = F.ab.includes(d.k) ? F.ab.filter(k => k !== d.k) : [...F.ab, d.k]; redesenha(); if (F.ab.includes(d.k)) $(`[data-k=${d.k}].linb`)?.scrollIntoView({ block: 'nearest' }); },
-  ativa: async () => { try { if (await ofereceChave()) { await refresh(true); render(true, true); toast(`${ROSTO} ativado.`); } } catch (e) { toast(e.message); } },
   avisa: d => avisa(entries().find(e => e.id === d.id)), resolve: d => op({ op: 'entry.solve', id: d.id }, 'Marcado como resolvido.'),
-  ...AJUDA(async () => { await dentro(); }),
+  ...AJUDA(async () => { location.href = '/#conta'; }),
   outro: d => { entrando = !!d.k; render(false, true); }, aceita: async () => { try { setState(await api(`g/${gid}/join`, { inv })); atual = ''; render(false, true); toast('Você entrou no grupo.'); } catch (e) { $('#ja').textContent = e.message; } }, trocaconta: async () => { try { await api('auth/logout', {}); await refresh(true); render(false, true); } catch (e) { toast(e.message); } },
   encerra: async () => { const f = !S.closed; if (!f || await confirma('Encerrar o grupo?', 'Ninguém mais lança, edita ou apaga gasto. Os pagamentos continuam liberados, e você pode reabrir.', 'Encerrar')) op({ op: 'group.close', on: f }, f ? 'Grupo encerrado.' : 'Grupo reaberto.'); },
   sairg: async () => { if (await confirma('Sair do grupo?', 'Para voltar, você vai precisar de um convite novo.', 'Sair', true)) try { await api(`g/${gid}/op`, { op: 'member.leave' }); store.set('racha_cache_' + gid, null); location.href = '/'; } catch (e) { toast(e.message); } },
@@ -414,7 +412,7 @@ async function dentro() { // já com sessão: aceita o convite, se houver, e abr
 }
 const E = {
   async entrar() { const d = await fazLogin(); lembra(d.user); await dentro(); },
-  async criarconta() { const d = await api('auth/signup', { ...lerCriar(), gid, inv }); lembra(d.user); await dentro(); if (!S.locked && !(S.user.keys && rostoAqui())) A.ativa(); },
+  async criarconta() { const d = await api('auth/signup', { ...lerCriar(), gid, inv }); lembra(d.user); await dentro(); },
   rapido() { const r = entende($('#rap').value, ativos(), S.me, today()); if (!r.desc && !r.total) return $('#rap').focus(); F = { ...rascunho(), id: newId(), total: r.total, desc: r.desc, payer: r.payer, date: r.date, who: r.who || ativos().map(m => m.id), mode: 'equal', multi: false, pays: {}, back: false, obs: '', ab: [], cat: ADIV.find(([, x]) => x.test(r.desc))?.[0] || 'outros', auto: true }; guarda(); ir('novo'); },
   comenta: (f, b) => { const text = $('#com').value; $('#com').value = ''; return op({ op: 'entry.comment', id: f.dataset.id, text, flag: b?.value === 'erro' }, b?.value === 'erro' ? 'Avisado. Aparece para todo mundo.' : null).then(ok => { if (!ok && $('#com')) $('#com').value = text; }); },
   async gasto() {
@@ -435,7 +433,7 @@ const E = {
     const aqui = location.hash, res = await lancar({ op: 'pay.save', id: P.id, ...(P.id0 && { baseRev: P.baseRev }), from: P.from, to: P.to, total: P.total, date: P.date }); if (location.hash === aqui) { P = null; voltar(); } else render(true);
     toast(res === 'ok' ? 'Pagamento registrado.' : 'Sem internet. Ficou guardado neste celular e sobe sozinho.');
   },
-  addm: () => op({ op: 'member.add', name: $('#nomem').value }, admin() ? 'Pessoa adicionada. Mande o link de acesso dela.' : 'Pessoa adicionada.'), renomeia: f => op({ op: 'member.rename', id: f.dataset.id, name: $('#ren').value }, 'Nome trocado.'),
+  addm: () => op({ op: 'member.add', name: $('#nomem').value }, admin() ? 'Pessoa adicionada. Mande o convite dela.' : 'Pessoa adicionada.'), renomeia: f => op({ op: 'member.rename', id: f.dataset.id, name: $('#ren').value }, 'Nome trocado.'),
   grupo: () => op({ op: 'group.rename', name: $('#gn').value }, 'Nome do grupo trocado.'),
   eunome: () => op({ op: 'member.rename', id: S.me, name: $('#meun').value }, 'Nome trocado.'),
 };

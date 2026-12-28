@@ -55,3 +55,14 @@ export function problemaEmail(v) {
   const [u, d] = v.split('@'); if (DOMINIO[d]) return `Você quis dizer ${u}@${DOMINIO[d]}?`;
   return null;
 }
+
+const COMUNS = new Set('12345678 123456789 1234567890 password senha123 senha1234 senhasenha minhasenha qwertyui qwerty123 brasil123 brasil2026 flamengo corinthians palmeiras saopaulo gremio123 internacional iloveyou princesa familia deusefiel jesus123 jesuscristo mudar123 admin123 administrador abc12345 abcd1234 11111111 00000000 87654321 123123123 1q2w3e4r feliz2026 feliz2027 anonovo2027 praia2026 praia2027'.split(' '));
+export function problemaSenha(pw, { email = '', nome = '' } = {}) {
+  pw = String(pw ?? ''); const l = pw.toLowerCase(), b = base(pw);
+  if ([...pw].length < 8) return 'A senha precisa ter pelo menos 8 caracteres.';
+  if (pw.length > 128) return 'A senha está longa demais.';
+  if (COMUNS.has(l) || new Set(l).size < 4 || /^(.{1,4})\1+$/.test(l) || TODAS.some(s => s.includes(l))) return 'Essa senha é muito fácil de adivinhar. Tente juntar três ou quatro palavras.';
+  if (email && (l === email.toLowerCase() || b.replace(/[^a-z]/g, '') === base(email.split('@')[0]).replace(/[^a-z]/g, ''))) return 'A senha não pode ser o seu e-mail.';
+  if (nome && palavras(nome).some(p => p.length >= 3 && b.replace(/[^a-z]/g, '') === p)) return 'A senha não pode ser só o seu nome com números.';
+  return null;
+}
