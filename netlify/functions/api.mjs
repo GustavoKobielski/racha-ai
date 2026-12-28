@@ -134,7 +134,7 @@ async function entraNoGrupo(ctx, u, gid, inv) {
   await G.change(`${gid}/m/${m.id}`, x => { if (x.uid) throw new Err(409, 'Alguém já entrou nesse lugar.'); return nota({ ...x, uid: u.id, pix: u.pix || null, pixAt: u.pixAt || null }, m.id, 'entrou no grupo'); });
   await C.put(`mem/${u.id}/${gid}`, { mid: m.id, at: Date.now() });
 }
-const meusGrupos = async u => (await Promise.all((await K.grupos(u.id)).map(async g => { const m = await G.get(g.gid + '/meta'); return m && { id: g.gid, name: m.name, closed: !!m.closed }; }))).filter(Boolean).sort((a, b) => a.closed - b.closed || a.name.localeCompare(b.name));
+const meusGrupos = async u => (await Promise.all((await K.grupos(u.id)).map(async g => { const d = await readGroup(g.gid); return d && { id: g.gid, name: d.meta.name, closed: !!d.meta.closed, people: ativos(d).length, bal: balances(d.members.map(m => m.id), d.entries)[g.mid]?.bal || 0 }; }))).filter(Boolean).sort((a, b) => a.closed - b.closed || a.name.localeCompare(b.name));
 const euTudo = async u => ({ user: K.publico(u), groups: await meusGrupos(u) });
 
 // ---------- administração do app: conta, acesso e números. Não mostra gasto de grupo nenhum.

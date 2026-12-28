@@ -1,6 +1,7 @@
 // Entrar, criar conta, meus grupos, minha conta e administração do app
 import { app, $, esc, store, hora, quando, api, toast, confirma, janela, mandar, barra, bolha, campo, formularios, cliques, mostraCodigo } from './base.js';
 import { ic } from './icons.js';
+import { brl } from './calc.js';
 import { problema, problemaEmail, problemaSenha, REGRA } from './texto.js';
 
 // ---------- entrar e criar conta (usado também na porta do grupo) ----------
@@ -35,7 +36,7 @@ export function casa() {
   const adm = () => U.user.role === 'admin';
   const V = {
     inicio: () => `<section class="mar"><div class="topo"><h1>Racha Aí</h1><a class="redondo" href="#conta" aria-label="Minha conta">${ic('eu')}</a></div><div class="tampo"><h1>Oi, ${esc(U.user.name.split(' ')[0])}</h1><p>${U.groups.length ? 'Escolha o grupo.' : 'Você ainda não está em nenhum grupo.'}</p></div></section><main class="casa">
-      ${U.groups.length ? `<section><h2>Seus grupos</h2><ul class="lista">${U.groups.map(g => `<li><a class="item liso" href="/g/${esc(g.id)}"><span class="cat">${ic('galera')}</span><span class="cresce"><b class="corta">${esc(g.name)}</b>${g.closed ? '<span class="mut peq">Encerrado</span>' : ''}</span>${ic('vai')}</a></li>`).join('')}</ul></section>` : ''}
+      ${U.groups.length ? `<section><h2>Seus grupos</h2><ul class="lista">${U.groups.map(g => `<li><a class="item liso" href="/g/${esc(g.id)}"><span class="cat">${ic('galera')}</span><span class="cresce"><b class="corta">${esc(g.name)}</b><span class="mut peq">${g.closed ? 'Encerrado' : g.people + (g.people > 1 ? ' pessoas' : ' pessoa')}</span></span><span class="fim peq ${g.bal > 0 ? 'pos' : g.bal < 0 ? 'neg' : 'mut'}">${g.bal > 0 ? 'você recebe' : g.bal < 0 ? 'você deve' : 'quite'}${g.bal ? `<br><b class="num" style="font-size:17px">${brl(Math.abs(g.bal))}</b>` : ''}</span>${ic('vai')}</a></li>`).join('')}</ul></section>` : ''}
       <a class="btn am" href="#novo">${ic('mais')} Criar um grupo</a>${adm() ? `<a class="btn" href="#adm">${ic('escudo')} Administrar o app</a>` : ''}</main>`,
     novo: () => `${barra('Criar grupo')}<main class="pag sub"><form class="form" data-f="grupo" autocomplete="off">${campo('gnome', 'Nome do grupo', 'type="text" maxlength="40" placeholder="Praia, churrasco, república…" required')}${campo('gme', 'Seu nome no grupo', `type="text" maxlength="24" value="${esc(U.user.name.split(' ')[0])}" required`)}
       <div class="campo"><span>Quem mais participa</span><small>Coloque até quem não vai usar o app: dá para lançar por ele.</small><div id="gs" class="col">${nomes.map((n, i) => nomeI(i, n)).join('')}</div><button type="button" class="txt" data-a="maisnome">${ic('mais', 20)} Mais uma pessoa</button></div><p class="erro" role="alert"></p><button class="btn az" id="salvar">Criar grupo</button></form></main>`,

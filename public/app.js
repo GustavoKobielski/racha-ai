@@ -114,12 +114,12 @@ const avisos = () => {
   for (const o of er) h += `<div class="aviso erro"><span class="cresce"><b>${esc(o.desc || 'Pagamento')} (${brl(o.total)}) não foi aceito.</b> ${esc(o.err)}</span><button class="txt" data-a="descartar" data-id="${esc(o.id)}">Descartar</button></div>`;
   return h;
 };
-const visto = store.get('racha_visto_' + gid, 0); // novidade é o que entrou desde a última vez que a pessoa abriu
-const novo = e => !e.wait && e.by !== S.me && e.at > visto;
+let visto = store.get('racha_visto_' + gid, null); // novidade é o que entrou desde a última vez que a pessoa abriu
+const novo = e => { visto ??= Date.now(); return !e.wait && e.by !== S.me && e.at > visto; }; // na primeira vez nada é novidade
 const selo = e => (e.flag ? '<span class="selo ruim">Tem erro?</span>' : '') + (novo(e) ? '<span class="selo">Novo</span>' : '');
 const mural = (e, m) => { const eu = e.by === S.me, dono = e.kind === 'exp' && !e.back && !e.payers && e.payer === e.by; return `<span class="mut peq corta">${e.wait ? 'Esperando internet' : `${e.kind === 'pay' ? `${nm(e.by)} registrou` : dono ? `${nm(e.by)} pagou` : `${quemPagou(e)}, ${eu ? 'você' : esc(M(e.by).name)} lançou`} ${quando(e.at)}`}${e.photo || e.foto ? ', com foto' : ''}${e.com?.length ? `, ${e.com.length} ${e.com.length > 1 ? 'comentários' : 'comentário'}` : ''}</span>`; };
 function linhaE(e, p = S.me) {
-  if (e.kind === 'pay') return `<li><a class="item" style="color:inherit;text-decoration:none" href="#gasto-${esc(e.id)}"><span class="cat pg">${ic('acertos')}</span><span class="cresce"><b class="corta">${nm(e.from)} pagou ${e.to === S.me ? 'você' : esc(M(e.to).name)}</b>${mural(e)}${selo(e)}</span><span class="num">${brl(e.total)}</span></a></li>`;
+  if (e.kind === 'pay') return `<li><a class="item" style="color:inherit;text-decoration:none" href="#gasto-${esc(e.id)}"><span class="cat pg">${ic('acertos')}</span><span class="cresce"><b class="corta">${nm(e.from)} pagou para ${e.to === S.me ? 'você' : esc(M(e.to).name)}</b>${mural(e)}${selo(e)}</span><span class="num">${brl(e.total)}</span></a></li>`;
   const minha = e.shares[p] || 0, d = (e.back ? -1 : 1) * (pagou(e, p) - minha);
   const dir = pagou(e, p) || minha ? `<span class="peq ${cor(d)}">${d > 0 ? 'recebe ' + brl(d) : d < 0 ? 'deve ' + brl(-d) : 'zerado'}</span>` : '<span class="peq mut">fora desta</span>';
   return `<li><a class="item" style="color:inherit;text-decoration:none" href="#gasto-${esc(e.id)}"><span class="cat">${ic(CATS[e.cat] ? e.cat : 'outros')}</span><span class="cresce"><b class="corta">${esc(e.desc)}</b>${mural(e)}${selo(e)}</span><span class="fim"><span class="num">${e.back ? '−' : ''}${brl(e.total)}</span><br>${dir}</span></a></li>`;
@@ -154,7 +154,7 @@ const V = {
     ${er.length ? `<div class="aviso erro"><span class="cresce">${er.length === 1 ? `Avisaram que tem erro em <b>${esc(er[0].desc || 'um acerto')}</b>.` : `Tem ${er.length} lançamentos marcados com erro.`}</span><a class="txt" href="#${er.length === 1 ? 'gasto-' + esc(er[0].id) : 'gastos'}">Ver</a></div>` : ''}
     ${ult.length ? `<section><div class="cab"><h2>O que a galera registrou</h2><a class="txt" href="#gastos">Ver tudo</a></div>${nv ? `<p class="mut">${nv} ${nv > 1 ? 'novidades' : 'novidade'} desde a sua última visita.</p>` : ''}<ul class="lista">${ult.map(e => linhaE(e)).join('')}</ul></section>` : ''}
     ${meus.length ? `<section><div class="cab"><h2>Para você acertar</h2></div><div class="acertos">${meus.map(cartao).join('')}</div></section>` : es.length ? `<p class="vazio">Você não tem nada para acertar agora.</p>` : ''}
-    <a class="btn" href="#pessoa-${S.me}">Ver meu painel completo</a></main>${nav('inicio')}`;
+    <div class="par"><a class="btn" href="#pessoa-${S.me}">Meu painel</a><a class="btn" href="#ajuda">Como funciona</a></div></main>${nav('inicio')}`;
   },
   gastos() {
     const all = vivos(), ex = all.filter(e => e.kind === 'exp'), tot = ex.reduce((s, e) => s + val(e), 0), minha = ex.reduce((s, e) => s + parte(e, S.me), 0);
@@ -200,7 +200,7 @@ const V = {
     const e = entries().find(x => x.id === id); if (!e) return sumiu();
     const hs = S.log.filter(l => l.e === id), acoes = e.del ? (canEdit(e) || e.delBy === S.me ? `<button class="btn az" data-a="restaurar" data-id="${esc(id)}">${ic('desfaz')} Restaurar</button>` : '')
       : e.wait ? '' : S.closed && e.kind === 'exp' ? '<p class="mut peq">Grupo encerrado: os gastos não mudam mais.</p>' : canEdit(e) ? `<div class="par"><a class="btn" href="#${e.kind === 'exp' ? 'editar-' + esc(id) : `mudar-${esc(id)}`}">${ic('lapis')} Editar</a><button class="btn verm" data-a="apagar" data-id="${esc(id)}">${ic('lixo')} Apagar</button></div>` : `<p class="mut peq">Só quem lançou, quem pagou ou ${nm(S.admin)} pode mudar.</p>`;
-    const corpo = e.kind === 'pay' ? `<div class="linha">${av(e.from)}<span class="cresce"><b>${nm(e.from)} pagou ${e.to === S.me ? 'você' : esc(M(e.to).name)}</b></span></div>`
+    const corpo = e.kind === 'pay' ? `<div class="linha">${av(e.from)}<span class="cresce"><b>${nm(e.from)} pagou para ${e.to === S.me ? 'você' : esc(M(e.to).name)}</b></span></div>`
       : `<section><h2>${e.back ? 'Quanto volta para cada um' : 'Quem entrou e quanto'}</h2><ul class="gente">${Object.entries(e.shares).sort((a, b) => b[1] - a[1]).map(([i, v]) => `<li>${av(i, 'm')}<span class="cresce">${nm(i)}${e.split.mode === 'parts' ? ` <span class="mut peq">${e.split.parts[i]} ${e.split.parts[i] > 1 ? 'partes' : 'parte'}</span>` : ''}</span><span class="num">${brl(v)}</span></li>`).join('')}</ul></section>
       ${e.split.mode === 'items' ? `<section><h2>Itens</h2><ul class="lista">${e.split.items.map(i => `<li class="linha" style="padding:12px 0"><span class="cresce">${esc(i.name || 'Item')}<br><span class="mut peq">${lista(i.who.map(nm))}</span></span><span class="num">${brl(i.cents)}</span></li>`).join('')}${(r => r > 0 ? `<li class="linha" style="padding:12px 0"><span class="cresce">Taxa e diferença<br><span class="mut peq">na proporção do consumo</span></span><span class="num">${brl(r)}</span></li>` : '')(e.total - e.split.items.reduce((s, i) => s + i.cents, 0))}</ul></section>` : ''}`;
     return `${barra(e.kind === 'pay' ? 'Acerto' : esc(e.desc))}<main class="pag sub" style="padding-top:8px">${e.del ? `<div class="aviso erro">${ic('lixo')}<span>Na lixeira. Não conta no saldo de ninguém.</span></div>` : ''}${e.wait ? `<div class="aviso">${ic('semnet')}<span>Guardado neste celular, esperando internet.</span></div>` : ''}
@@ -216,6 +216,15 @@ const V = {
     const ord = o => Object.entries(o).sort((x, y) => y[1] - x[1]), ps = k => ativos().map(m => [m.id, b[m.id][k]]).sort((x, y) => y[1] - x[1]);
     return `${barra('Resumo do grupo')}<main class="pag sub" style="padding-top:8px">${ex.length ? `<div><p class="mut">Total em ${ex.length} ${ex.length > 1 ? 'gastos' : 'gasto'}</p><div class="num" style="font-size:40px;line-height:1.1;font-weight:750">${brl(tot)}</div></div>
     <section><h2 class="tit">No que foi</h2>${barras(ord(soma), k => CATS[k] || 'Outros')}</section><section><h2 class="tit">Quem consumiu</h2>${barras(ps('used'), nm)}</section><section><h2 class="tit">Quem pagou as contas</h2>${barras(ps('paid'), nm)}</section><section><h2 class="tit">Por dia</h2>${barras(Object.entries(ds).sort((x, y) => x[0] < y[0] ? 1 : -1), dia)}</section>` : '<p class="vazio">Quando tiver gasto lançado, o resumo aparece aqui.</p>'}</main>`;
+  },
+  ajuda() {
+    const p = [['Registre na hora', 'Pagou alguma coisa? No início, escreva “cerveja 80” e salve. Já fica dividido entre todos. Se não for com todo mundo, escreva “pizza 90 com Caio e Duda” ou toque em Dividido.'],
+      ['Todo mundo vê', 'O gasto aparece para o grupo inteiro, com quem lançou e quando. Para avisar na hora, toque em Avisar no Whats depois de salvar.'],
+      ['Achou erro?', 'Abra o gasto e toque em Avisar que tem erro. Só quem lançou, quem pagou ou quem administra o grupo consegue mudar.'],
+      ['Seu saldo', 'Positivo é dinheiro que você tem a receber. Negativo é o que você deve. Em Meu painel tem a conta aberta, item por item.'],
+      ['Acertar no final', 'A aba Acertos mostra o menor número de Pix para zerar todo mundo. Por isso às vezes você paga alguém que nem te emprestou nada: a conta total é a mesma.'],
+      ['Pagar', 'Toque em Pagar com Pix, copie o código, pague no banco e volte para registrar. O app não movimenta dinheiro, só anota.']];
+    return `${barra('Como funciona')}<main class="pag sub" style="padding-top:8px;gap:20px">${p.map(([t, x]) => `<section><h2>${t}</h2><p style="margin-top:4px">${x}</p></section>`).join('')}<section class="acerto"><h2>Deixe na tela do celular</h2><p>${/Android/.test(navigator.userAgent) ? 'No Chrome, toque nos três pontinhos e em Adicionar à tela inicial.' : 'No Safari, toque em Compartilhar e em Adicionar à Tela de Início.'} Ele abre como um app. Vai pedir para entrar mais uma vez.</p></section><p class="mut">Nada se perde: apagar só manda para a lixeira, tudo fica no histórico e, sem internet, o gasto espera no celular até o sinal voltar.</p></main>`;
   },
   lixeira() { const l = S.entries.filter(e => e.del).sort((a, b) => b.del - a.del); return `${barra('Lixeira')}<main class="pag sub" style="padding-top:8px"><p class="mut">Nada daqui conta no saldo. Toque para ver e restaurar.</p>${l.length ? `<ul class="lista">${l.map(e => linhaE(e)).join('')}</ul>` : '<p class="vazio">Lixeira vazia.</p>'}</main>`; },
   historico() { return `${barra('Histórico')}<main class="pag sub" style="padding-top:8px"><p class="mut">Tudo o que cada um fez no grupo, do mais novo para o mais antigo.</p><ul class="lista">${S.log.map(logL).join('')}</ul></main>`; },
@@ -421,6 +430,7 @@ const E = {
     const pd = problema(F.desc, REGRA.gasto); if (pd) { $('#ddesc').textContent = pd; $('#desc').focus(); $('#desc').scrollIntoView({ block: 'center' }); return; }
     if (!F.vago && duvidoso(F.desc) && !S.entries.some(e => e.desc?.toLowerCase() === F.desc.toLowerCase())) { if (!await confirma(`Só “${F.desc}”?`, 'A galera vai entender o que foi esse gasto? Se der, escreva um pouco mais.', 'Salvar assim')) return $('#desc')?.focus(); if (!F) return; F.vago = true; } if (r.error) { if (!F.ab.includes('dividir')) A.abre({ k: 'dividir' }); return toast(r.error); } if (!F.date) return toast('Escolha a data.');
     if (erroPag()) { if (!F.ab.includes('pagou')) A.abre({ k: 'pagou' }); return toast(erroPag()); }
+    if (!F.alto && F.total >= 300000 && !await confirma(`${brl(F.total)} mesmo?`, 'É um valor alto. Confira se não escapou um zero.', 'Está certo')) return $('#total')?.focus(); if (!F) return; F.alto = true;
     const igual = !F.id0 && !F.pode && vivos().find(e => e.kind === 'exp' && e.id !== F.id && e.total === F.total && e.date === F.date);
     if (igual) { if (!await confirma('Gasto repetido?', `${M(igual.by).name} já lançou ${igual.desc}, ${brl(igual.total)}, no mesmo dia. Se for outro gasto, pode salvar.`, 'É outro, salvar')) return; if (!F) return; F.pode = true; }
     const pid = foto ? newId() : F.photo;
