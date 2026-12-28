@@ -57,13 +57,20 @@ export function computeShares(total, split) {
   return { error: 'Forma de dividir desconhecida.' };
 }
 
+// Quem pagou e quanto. Um gasto pode ter um pagador só ou vários.
+export const paidBy = e => e.payers || { [e.payer]: e.total };
+export function checkPayers(total, payers) {
+  const rest = total - sum(Object.values(payers));
+  return rest > 0 ? `Falta dizer quem pagou ${brl(rest)}.` : rest < 0 ? `Os pagamentos passam ${brl(-rest)} do total.` : null;
+}
+
 // Saldo de cada um: positivo recebe, negativo deve. A soma é sempre zero.
 export function balances(ids, entries) {
   const m = Object.fromEntries(ids.map(i => [i, { paid: 0, used: 0, sent: 0, got: 0, bal: 0 }]));
   for (const e of entries) {
     if (e.del) continue;
     if (e.kind === 'exp') {
-      m[e.payer].paid += e.total;
+      for (const [id, v] of Object.entries(paidBy(e))) m[id].paid += v;
       for (const [id, v] of Object.entries(e.shares)) m[id].used += v;
     } else { m[e.from].sent += e.total; m[e.to].got += e.total; }
   }

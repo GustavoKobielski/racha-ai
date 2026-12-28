@@ -7,12 +7,14 @@ export class Err extends Error { constructor(status, msg) { super(msg); this.sta
 // Duas pessoas lançando ao mesmo tempo escrevem em registros diferentes, então nada se sobrescreve.
 // Toda versão de lançamento, pessoa e grupo também vai para "racha-backup", que o app só acrescenta.
 export const live = () => getStore({ name: 'racha', consistency: 'strong' });
+// fotos de comprovante: gravadas uma vez, nunca alteradas
+export const photos = () => getStore({ name: 'racha-comprovantes', consistency: 'strong' });
 export const saved = () => getStore({ name: 'racha-backup', consistency: 'strong' });
 
 const cache = new Map(); // key -> {etag, data}; só evita reler o que não mudou
 
 async function backup(key, o) {
-  if (key.split('/')[1] === 'a') return; // senhas não vão para o backup
+  if (key.split('/')[1] === 'a') { const { ss, f, u, ...keep } = o; o = keep; } // do acesso guarda só o hash da senha e o convite, nunca as sessões
   const k = `${key}/${String(Date.now()).padStart(14, '0')}-${randomBytes(3).toString('hex')}`;
   for (let i = 0; i < 3; i++) try { await saved().setJSON(k, o); return; } catch (e) { if (i === 2) console.error('backup falhou', k, e); }
 }

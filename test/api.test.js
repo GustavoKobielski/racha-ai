@@ -37,6 +37,13 @@ test('fluxo completo', async () => {
   assert.equal((await cs[2](`g/${g}/password`, { old: 'senha2', password: 'nova22' })).s, 200);
   await cs[4](`g/${g}/logout`, {}); assert.ok((await cs[4]('g/' + g)).d.locked);
   for (let i = 0; i < 6; i++) await anon(`g/${g}/login`, { user: 'Teste F', password: 'zzzz' }); assert.equal((await anon(`g/${g}/login`, { user: 'Teste F', password: 'senha5' })).s, 429);
+  // vários pagadores e foto
+  { const A = { op: 'expense.save', id: U(), desc: 'Jantar', date: '2026-12-28', payer: M[0], total: 9000, split: { mode: 'equal', who: M.slice(0, 3) } };
+    assert.equal((await a(`g/${g}/op`, { ...A, payers: { [M[0]]: 5000, [M[2]]: 3999 } })).s, 400);
+    r = await a(`g/${g}/op`, { ...A, payers: { [M[0]]: 3000, [M[2]]: 6000 } }); assert.equal(r.s, 200, r.d.error); const e = r.d.entries.find(x => x.id === A.id); assert.equal(e.payer, M[2]); assert.equal(Object.values(balances(M, r.d.entries)).reduce((s, x) => s + x.bal, 0), 0);
+    assert.equal((await a(`g/${g}/op`, { ...A, id: U(), photo: U() })).s, 400, 'foto que não existe');
+    const pid = U(), jpg = Buffer.from([0xff, 0xd8, 0xff, 1, 2, 3]), u = `${B}/api/g/${g}/photo/${pid}`; assert.equal((await fetch(u, { method: 'POST', body: jpg })).status, 401); assert.equal((await fetch(u)).status, 401);
+  }
   // backup: conferência bate e a exportação traz tudo
   r = await a(`g/${g}/verify`, {}); assert.equal(r.d.check.restored, 0); assert.equal(r.d.check.entries, r.d.entries.length);
   r = await a(`g/${g}/backup`); assert.equal(r.s, 200); assert.ok(r.d.entries.length >= 23); assert.ok(r.d.log.length > 25);

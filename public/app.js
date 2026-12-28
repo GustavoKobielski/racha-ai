@@ -1,4 +1,4 @@
-import { brl, computeShares, balances, settle, pixCode } from './calc.js';
+import { brl, computeShares, checkPayers, paidBy, balances, settle, pixCode } from './calc.js';
 import { ic } from './icons.js';
 
 const app = document.getElementById('app'), $ = s => app.querySelector(s);
@@ -53,15 +53,30 @@ function entries() {
 }
 const vivos = () => entries().filter(e => !e.del);
 const conta = () => { const b = balances(S.members.map(m => m.id), entries()); return { b, t: settle(Object.fromEntries(Object.entries(b).map(([k, v]) => [k, v.bal]))) }; };
-const canEdit = e => admin() || [e.by, e.payer, e.from, e.to].includes(S.me);
+const pagou = (e, id) => e.kind === 'exp' ? paidBy(e)[id] || 0 : 0;
+const canEdit = e => admin() || [e.by, e.from, e.to].includes(S.me) || pagou(e, S.me) > 0;
+const quemPagou = e => { const l = Object.entries(paidBy(e)).sort((a, b) => b[1] - a[1]).map(([i]) => nm(i)); return `${l.length > 3 ? `${l[0]} e mais ${l.length - 1}` : lista(l)} ${l.length > 1 ? 'pagaram' : 'pagou'}`; };
 
+async function mandaFoto(id, url) {
+  const b = new Blob([Uint8Array.from(atob(url.split(',')[1]), c => c.charCodeAt(0))], { type: 'image/jpeg' }); let r;
+  try { r = await fetch(`/api/g/${gid}/photo/${id}`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: b, credentials: 'same-origin' }); } catch { throw new Net('Sem internet agora.'); }
+  if (!r.ok) { const d = await r.json().catch(() => null), m = d?.error || 'A foto não subiu.'; const e = r.status >= 500 ? new Net(m) : new Error(m); e.status = r.status; throw e; }
+}
+// Diminui a foto no próprio celular: sobe rápido e continua legível
+async function encolhe(file) {
+  const u = URL.createObjectURL(file), i = new Image(); i.src = u;
+  try { await i.decode(); } catch { throw new Error('Não deu para abrir essa foto.'); } finally { URL.revokeObjectURL(u); }
+  const k = Math.min(1, 1500 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement('canvas'); c.width = Math.round(i.naturalWidth * k); c.height = Math.round(i.naturalHeight * k);
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(i, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', .72);
+}
+let foto = null; // foto nova do formulário aberto
 let flushing = null;
 function flush() { return flushing ||= (async () => {
   await null; // sem isto, com a fila vazia o finally roda antes da atribuição e a fila trava
   try {
     for (const o of [...out]) {
-      if (o.err) continue; const { err, ...op } = o;
-      try { setState(await api(`g/${gid}/op`, op)); out = out.filter(x => x !== o); saveOut(); }
+      if (o.err) continue; const { err, foto, ...op } = o;
+      try { if (foto) await mandaFoto(op.photo, foto); setState(await api(`g/${gid}/op`, op)); out = out.filter(x => x !== o); saveOut(); }
       catch (e) { if (e instanceof Net) { online = false; return; } if (e.status === 401) { await refresh(true); return; } if (e.status === 429) return; o.err = e.message; saveOut(); }
     }
   } finally { flushing = null; }
@@ -113,9 +128,9 @@ const avisos = () => {
 };
 function linhaE(e, p = S.me) {
   if (e.kind === 'pay') return `<li><a class="item" style="color:inherit;text-decoration:none" href="#gasto-${esc(e.id)}"><span class="cat pg">${ic('acertos')}</span><span class="cresce"><b class="corta">${nm(e.from)} pagou ${e.to === S.me ? 'você' : esc(M(e.to).name)}</b><span class="mut peq">Acerto${e.wait ? ', esperando internet' : ''}</span></span><span class="num">${brl(e.total)}</span></a></li>`;
-  const minha = e.shares[p] || 0, d = (e.payer === p ? e.total : 0) - minha;
-  const dir = p === e.payer || minha ? `<span class="peq ${cor(d)}">${d > 0 ? 'recebe ' + brl(d) : d < 0 ? 'deve ' + brl(-d) : 'zerado'}</span>` : '<span class="peq mut">fora desta</span>';
-  return `<li><a class="item" style="color:inherit;text-decoration:none" href="#gasto-${esc(e.id)}"><span class="cat">${ic(CATS[e.cat] ? e.cat : 'outros')}</span><span class="cresce"><b class="corta">${esc(e.desc)}</b><span class="mut peq corta">${nm(e.payer)} pagou${e.wait ? ', esperando internet' : ''}</span></span><span class="fim"><span class="num">${brl(e.total)}</span><br>${dir}</span></a></li>`;
+  const minha = e.shares[p] || 0, d = pagou(e, p) - minha;
+  const dir = pagou(e, p) || minha ? `<span class="peq ${cor(d)}">${d > 0 ? 'recebe ' + brl(d) : d < 0 ? 'deve ' + brl(-d) : 'zerado'}</span>` : '<span class="peq mut">fora desta</span>';
+  return `<li><a class="item" style="color:inherit;text-decoration:none" href="#gasto-${esc(e.id)}"><span class="cat">${ic(CATS[e.cat] ? e.cat : 'outros')}</span><span class="cresce"><b class="corta">${esc(e.desc)}</b><span class="mut peq corta">${quemPagou(e)}${e.photo || e.foto ? ', com foto' : ''}${e.wait ? ', esperando internet' : ''}</span></span><span class="fim"><span class="num">${brl(e.total)}</span><br>${dir}</span></a></li>`;
 }
 const porData = (a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : b.at - a.at;
 const porDia = l => { let u = '', h = ''; for (const e of l.sort(porData)) { if (e.date !== u) { h += (u ? '</ul>' : '') + `<h3 class="dia">${dia(e.date)}</h3><ul class="lista">`; u = e.date; } h += linhaE(e); } return h + (u ? '</ul>' : ''); };
@@ -153,6 +168,7 @@ const V = {
     <main class="pag" style="gap:16px">${avisos()}<input type="search" id="busca" placeholder="Buscar gasto ou pessoa" aria-label="Buscar" value="${esc(busca)}">
     <div class="chips ico">${[['todos', 'Todos'], ['meus', 'Que eu entrei'], ['paguei', 'Que eu paguei'], ['acertos', 'Acertos']].map(([k, t]) => `<button style="padding-inline:16px" data-a="filtro" data-k="${k}" aria-pressed="${filtro === k}">${t}</button>`).join('')}</div>
     <div id="res">${resultado()}</div>
+    ${ex.length ? `<a class="btn" href="#resumo">Ver resumo do grupo</a>` : ''}
     ${S.entries.some(e => e.del) ? `<a class="txt" href="#lixeira">${ic('lixo', 20)} Lixeira</a>` : ''}</main>${nav('gastos')}`;
   },
   acertos() {
@@ -175,7 +191,7 @@ const V = {
   },
   pessoa(id) {
     const m = S.members.find(x => x.id === id); if (!m) return sumiu();
-    const { b, t } = conta(), x = b[id], es = vivos().filter(e => [e.payer, e.from, e.to].includes(id) || e.shares?.[id]).sort(porData), v = id === S.me;
+    const { b, t } = conta(), x = b[id], es = vivos().filter(e => [e.from, e.to].includes(id) || pagou(e, id) || e.shares?.[id]).sort(porData), v = id === S.me;
     const cs = {}; for (const e of es) if (e.shares?.[id]) cs[e.cat] = (cs[e.cat] || 0) + e.shares[id];
     const cl = Object.entries(cs).sort((p, q) => q[1] - p[1]), mx = cl[0]?.[1] || 1, seus = t.filter(q => q.from === id || q.to === id);
     return `${barra(v ? 'Seu painel' : esc(m.name), v ? '' : '')}<main class="pag sub" style="padding-top:8px">
@@ -194,8 +210,16 @@ const V = {
       : `<section><h2>Quem entrou e quanto</h2><ul class="gente">${Object.entries(e.shares).sort((a, b) => b[1] - a[1]).map(([i, v]) => `<li>${av(i, 'm')}<span class="cresce">${nm(i)}${e.split.mode === 'parts' ? ` <span class="mut peq">${e.split.parts[i]} ${e.split.parts[i] > 1 ? 'partes' : 'parte'}</span>` : ''}</span><span class="num">${brl(v)}</span></li>`).join('')}</ul></section>
       ${e.split.mode === 'items' ? `<section><h2>Itens</h2><ul class="lista">${e.split.items.map(i => `<li class="linha" style="padding:12px 0"><span class="cresce">${esc(i.name || 'Item')}<br><span class="mut peq">${lista(i.who.map(nm))}</span></span><span class="num">${brl(i.cents)}</span></li>`).join('')}${(r => r > 0 ? `<li class="linha" style="padding:12px 0"><span class="cresce">Taxa e diferença<br><span class="mut peq">na proporção do consumo</span></span><span class="num">${brl(r)}</span></li>` : '')(e.total - e.split.items.reduce((s, i) => s + i.cents, 0))}</ul></section>` : ''}`;
     return `${barra(e.kind === 'pay' ? 'Acerto' : esc(e.desc))}<main class="pag sub" style="padding-top:8px">${e.del ? `<div class="aviso erro">${ic('lixo')}<span>Na lixeira. Não conta no saldo de ninguém.</span></div>` : ''}${e.wait ? `<div class="aviso">${ic('semnet')}<span>Guardado neste celular, esperando internet.</span></div>` : ''}
-    <div><div class="num" style="font-size:44px;line-height:1.1;font-weight:750">${brl(e.total)}</div><p class="mut">${e.kind === 'exp' ? `${nm(e.payer)} pagou, ` : ''}${dia(e.date).toLowerCase()}</p></div>${corpo}${acoes}
+    <div><div class="num" style="font-size:44px;line-height:1.1;font-weight:750">${brl(e.total)}</div><p class="mut">${e.kind === 'exp' ? `${quemPagou(e)}, ` : ''}${dia(e.date).toLowerCase()}</p></div>${e.payers ? `<section><h2>Quem pagou</h2><ul class="gente">${Object.entries(e.payers).sort((a, b) => b[1] - a[1]).map(([i, v]) => `<li>${av(i, 'm')}<span class="cresce">${nm(i)}</span><span class="num">${brl(v)}</span></li>`).join('')}</ul></section>` : ''}${corpo}${e.photo || e.foto ? `<section><h2 style="margin-bottom:10px">Comprovante</h2><img class="foto" alt="Foto do comprovante" src="${e.foto ? e.foto : `/api/g/${gid}/photo/${esc(e.photo)}`}"></section>` : ''}${acoes}
     ${hs.length ? `<section><h2>Histórico</h2><ul class="lista">${hs.map(logL).join('')}</ul></section>` : ''}</main>`;
+  },
+  resumo() {
+    const ex = vivos().filter(e => e.kind === 'exp'), tot = ex.reduce((s, e) => s + e.total, 0), { b } = conta(), soma = {}, ds = {};
+    for (const e of ex) { soma[e.cat] = (soma[e.cat] || 0) + e.total; ds[e.date] = (ds[e.date] || 0) + e.total; }
+    const barras = (l, f) => { const mx = Math.max(1, ...l.map(x => x[1])); return `<div class="barras">${l.map(([k, v]) => `<div><div class="linha"><span class="cresce">${f(k)}</span><span class="num">${brl(v)}</span></div><div class="t"><i style="width:${v / mx * 100}%"></i></div></div>`).join('')}</div>`; };
+    const ord = o => Object.entries(o).sort((x, y) => y[1] - x[1]), ps = k => ativos().map(m => [m.id, b[m.id][k]]).sort((x, y) => y[1] - x[1]);
+    return `${barra('Resumo do grupo')}<main class="pag sub" style="padding-top:8px">${ex.length ? `<div><p class="mut">Total em ${ex.length} ${ex.length > 1 ? 'gastos' : 'gasto'}</p><div class="num" style="font-size:40px;line-height:1.1;font-weight:750">${brl(tot)}</div></div>
+    <section><h2 class="tit">No que foi</h2>${barras(ord(soma), k => CATS[k] || 'Outros')}</section><section><h2 class="tit">Quem consumiu</h2>${barras(ps('used'), nm)}</section><section><h2 class="tit">Quem pagou as contas</h2>${barras(ps('paid'), nm)}</section><section><h2 class="tit">Por dia</h2>${barras(Object.entries(ds).sort((x, y) => x[0] < y[0] ? 1 : -1), dia)}</section>` : '<p class="vazio">Quando tiver gasto lançado, o resumo aparece aqui.</p>'}</main>`;
   },
   lixeira() { const l = S.entries.filter(e => e.del).sort((a, b) => b.del - a.del); return `${barra('Lixeira')}<main class="pag sub" style="padding-top:8px"><p class="mut">Nada daqui conta no saldo. Toque para ver e restaurar.</p>${l.length ? `<ul class="lista">${l.map(e => linhaE(e)).join('')}</ul>` : '<p class="vazio">Lixeira vazia.</p>'}</main>`; },
   historico() { return `${barra('Histórico')}<main class="pag sub" style="padding-top:8px"><p class="mut">Tudo o que cada um fez no grupo, do mais novo para o mais antigo.</p><ul class="lista">${S.log.map(logL).join('')}</ul></main>`; },
@@ -220,7 +244,7 @@ const logL = l => `<li style="padding:12px 0">${l.e ? `<a style="color:inherit;t
 const sumiu = () => `${barra('Não encontrado')}<main class="pag"><p>Isso não existe mais no grupo.</p><a class="btn" href="#inicio">Ir para o início</a></main>`;
 function resultado() {
   const q = busca.trim().toLowerCase();
-  const l = vivos().filter(e => (filtro === 'acertos' ? e.kind === 'pay' : filtro === 'meus' ? e.shares?.[S.me] : filtro === 'paguei' ? e.payer === S.me : true) && (!q || [e.desc, CATS[e.cat], ...[e.payer, e.from, e.to].filter(Boolean).map(i => M(i).name)].join(' ').toLowerCase().includes(q)));
+  const l = vivos().filter(e => (filtro === 'acertos' ? e.kind === 'pay' : filtro === 'meus' ? e.shares?.[S.me] : filtro === 'paguei' ? pagou(e, S.me) : true) && (!q || [e.desc, CATS[e.cat], ...(e.kind === 'exp' ? Object.keys(paidBy(e)) : [e.from, e.to]).map(i => M(i).name)].join(' ').toLowerCase().includes(q)));
   return l.length ? porDia(l) : `<p class="vazio">${q || filtro !== 'todos' ? 'Nada encontrado com esse filtro.' : 'Nenhum gasto ainda. Toque no + para lançar o primeiro.'}</p>`;
 }
 
@@ -229,17 +253,18 @@ const din = c => c ? (c / 100).toLocaleString('pt-BR', { minimumFractionDigits: 
 const cents = s => +String(s).replace(/\D/g, '').slice(0, 9) || 0;
 function rascunho() {
   const ids = ativos().map(m => m.id), d = store.get('racha_rasc_' + gid, null);
-  if (d && !d.id0 && d.me === S.me) { d.who = d.who.filter(i => ids.includes(i)); if (ids.includes(d.payer)) return d; }
-  return { me: S.me, id: newId(), desc: '', cat: 'outros', auto: true, date: today(), payer: S.me, total: 0, mode: 'equal', who: ids, parts: Object.fromEntries(ids.map(i => [i, 1])), vals: {}, items: [{ name: '', cents: 0, who: [] }] };
+  if (d && !d.id0 && d.me === S.me) { d.who = d.who.filter(i => ids.includes(i)); d.pays ||= {}; if (ids.includes(d.payer)) return d; }
+  return { me: S.me, id: newId(), desc: '', cat: 'outros', auto: true, date: today(), payer: S.me, multi: false, pays: {}, photo: null, total: 0, mode: 'equal', who: ids, parts: Object.fromEntries(ids.map(i => [i, 1])), vals: {}, items: [{ name: '', cents: 0, who: [] }] };
 }
 function deEntrada(e) {
-  const f = { ...rascunho(), id0: 1, id: e.id, baseRev: e.rev, desc: e.desc, cat: e.cat, auto: false, date: e.date, payer: e.payer, total: e.total, mode: e.split.mode, vals: {}, items: [{ name: '', cents: 0, who: [] }], who: Object.keys(e.shares), parts: {} };
+  const f = { ...rascunho(), id0: 1, id: e.id, baseRev: e.rev, desc: e.desc, cat: e.cat, auto: false, date: e.date, payer: e.payer, multi: !!e.payers, pays: { ...e.payers }, photo: e.photo || null, total: e.total, mode: e.split.mode, vals: {}, items: [{ name: '', cents: 0, who: [] }], who: Object.keys(e.shares), parts: {} };
   const s = structuredClone(e.split); if (s.who) f.who = s.who; if (s.parts) f.parts = s.parts; else for (const i of f.who) f.parts[i] = 1; if (s.vals) f.vals = s.vals; if (s.items) f.items = s.items; return f;
 }
 const splitDe = f => f.mode === 'equal' ? { mode: 'equal', who: f.who } : f.mode === 'parts' ? { mode: 'parts', parts: f.parts } : f.mode === 'exact' ? { mode: 'exact', vals: f.vals } : { mode: 'items', items: f.items.filter(i => i.cents > 0) };
 const guarda = () => { if (!F.id0) store.set('racha_rasc_' + gid, F); };
 // quem saiu do grupo só aparece se já estava no gasto
-const doForm = () => S.members.filter(m => !m.gone || F.who.includes(m.id) || F.parts[m.id] || F.vals[m.id] || F.payer === m.id);
+const doForm = () => S.members.filter(m => !m.gone || F.who.includes(m.id) || F.parts[m.id] || F.vals[m.id] || F.pays[m.id] || F.payer === m.id);
+const erroPag = () => F.multi && F.total ? checkPayers(F.total, F.pays) : null;
 function formGasto() {
   const ms = doForm(), r = computeShares(F.total, splitDe(F)), sh = r.shares || {}, n = id => id === S.me ? 'Você' : esc(M(id).name);
   let corpo = '';
@@ -251,8 +276,9 @@ function formGasto() {
   <label class="total"><span>R$</span><input type="text" id="total" inputmode="numeric" placeholder="0,00" aria-label="Valor total" value="${din(F.total)}" autocomplete="off"></label>
   <label class="campo"><span>O que foi</span><input type="text" id="desc" maxlength="60" placeholder="Mercado, gelo, Uber…" value="${esc(F.desc)}" enterkeyhint="done"></label>
   <div class="chips ico" role="group" aria-label="Categoria" id="cats">${cats()}</div>
-  <div class="campo"><span>Quem pagou</span><div class="chips" role="group">${ms.map(m => `<button type="button" data-a="payer" data-id="${m.id}" aria-pressed="${F.payer === m.id}">${av(m.id, 'p')}${n(m.id)}</button>`).join('')}</div></div>
+  <div class="campo"><div class="cab" style="margin:0"><span class="leg">Quem pagou</span><button type="button" class="txt" data-a="multi">${F.multi ? 'Foi uma pessoa só' : 'Foi mais de um'}</button></div>${F.multi ? `<ul class="gente" style="font-weight:400">${ms.map(m => `<li>${av(m.id, 'm')}<label class="cresce corta" for="p-${m.id}">${n(m.id)}</label><input type="text" class="din" inputmode="numeric" id="p-${m.id}" data-pay="${m.id}" placeholder="0,00" value="${din(F.pays[m.id])}" autocomplete="off"></li>`).join('')}</ul><p class="sit neg" id="spag">${erroPag() || ''}</p>` : `<div class="chips" role="group">${ms.map(m => `<button type="button" data-a="payer" data-id="${m.id}" aria-pressed="${F.payer === m.id}">${av(m.id, 'p')}${n(m.id)}</button>`).join('')}</div>`}</div>
   <label class="campo"><span>Data</span><input type="date" id="data" value="${F.date}" required></label>
+  <div class="campo"><span class="leg">Comprovante</span>${foto || F.photo ? `<div class="linha"><img class="mini" alt="Foto escolhida" src="${foto || `/api/g/${gid}/photo/${esc(F.photo)}`}"><label class="btn peqb" for="foto">Trocar</label><button type="button" class="btn verm peqb" data-a="tirafoto">Tirar</button></div>` : `<label class="btn" for="foto">${ic('camera')} Colocar foto</label>`}<input type="file" id="foto" accept="image/*" class="some"></div>
   <section class="form" style="gap:14px"><h2>Como dividir</h2><div class="seg" role="group">${[['equal', 'Igual'], ['parts', 'Partes'], ['exact', 'Valor'], ['items', 'Itens']].map(([k, t]) => `<button type="button" data-a="modo" data-k="${k}" aria-pressed="${F.mode === k}">${t}</button>`).join('')}</div>${corpo}</section>
   <div class="pe"><p class="sit" id="sit" aria-live="polite">${situacao(r)}</p><button class="btn az cheio" id="salvar">${F.id0 ? 'Salvar alterações' : 'Salvar gasto'}</button></div></form></main>`;
 }
@@ -267,7 +293,7 @@ function situacao(r) {
 }
 function reconta() { // atualiza só os números, sem tirar o teclado da tela
   guarda(); const r = computeShares(F.total, splitDe(F)), sh = r.shares || {};
-  $('#sit').innerHTML = situacao(r); app.querySelectorAll('[data-sh]').forEach(x => x.textContent = sh[x.dataset.sh] ? brl(sh[x.dataset.sh]) : F.mode === 'parts' ? brl(0) : ''); if ($('#prev')) $('#prev').innerHTML = previa(sh);
+  $('#sit').innerHTML = situacao(r); if ($('#spag')) $('#spag').textContent = erroPag() || ''; app.querySelectorAll('[data-sh]').forEach(x => x.textContent = sh[x.dataset.sh] ? brl(sh[x.dataset.sh]) : F.mode === 'parts' ? brl(0) : ''); if ($('#prev')) $('#prev').innerHTML = previa(sh);
 }
 const redesenha = () => { guarda(); const y = scrollY, c = [...app.querySelectorAll('.chips')].map(x => x.scrollLeft); render(true, true); scrollTo(0, y); app.querySelectorAll('.chips').forEach((x, i) => x.scrollLeft = c[i] || 0); };
 
@@ -307,7 +333,7 @@ function render(mesma, forcar) {
   const [v, ...a] = rota(), nova = location.hash !== atual;
   const comForm = ['novo', 'editar', 'pagar', 'mudar', 'conta'].includes(v);
   if (mesma && !forcar && !nova && (comForm || (app.contains(document.activeElement) && document.activeElement.matches('input,select')))) return; // não mexe enquanto a pessoa digita
-  if (nova) { if (!['novo', 'editar'].includes(v)) F = null; if (!['pagar', 'mudar'].includes(v)) P = null; }
+  if (nova) { if (!['novo', 'editar'].includes(v)) { F = null; foto = null; } if (!['pagar', 'mudar'].includes(v)) P = null; }
   const y = scrollY; app.innerHTML = V[v](...a); if (nova) { atual = location.hash; scrollTo(0, 0); if (v === 'novo' && !F.total) $('#total')?.focus(); } else scrollTo(0, y);
   document.title = S.name + ' | Racha Aí';
 }
@@ -331,7 +357,7 @@ const A = {
   todos: () => { const ms = doForm(); F.who = F.who.length === ms.length ? [] : ms.map(m => m.id); redesenha(); },
   tog: d => { F.who = F.who.includes(d.id) ? F.who.filter(i => i !== d.id) : [...F.who, d.id]; redesenha(); },
   menos: d => { F.parts[d.id] = Math.max(0, (F.parts[d.id] || 0) - 1); redesenha(); }, maisp: d => { F.parts[d.id] = Math.min(20, (F.parts[d.id] || 0) + 1); redesenha(); },
-  payer: d => { F.payer = d.id; redesenha(); }, cat: d => { F.cat = d.k; F.auto = false; redesenha(); }, modo: d => { F.mode = d.k; redesenha(); },
+  payer: d => { F.payer = d.id; redesenha(); }, multi: () => { F.multi = !F.multi; if (!F.multi) { const m = Object.entries(F.pays).sort((a, b) => b[1] - a[1])[0]; if (m) F.payer = m[0]; F.pays = {}; } redesenha(); }, tirafoto: () => { foto = null; F.photo = null; redesenha(); }, cat: d => { F.cat = d.k; F.auto = false; redesenha(); }, modo: d => { F.mode = d.k; redesenha(); },
   resto: () => {
     const v = doForm().filter(m => !F.vals[m.id]).map(m => m.id), r = F.total - Object.values(F.vals).reduce((a, b) => a + b, 0);
     if (r <= 0) return toast('Não falta nada para dividir.'); if (!v.length) return toast('Todo mundo já tem valor. Apague o de alguém para completar.');
@@ -342,7 +368,7 @@ const A = {
   maisi: () => { F.items.push({ name: '', cents: 0, who: [] }); redesenha(); $('#in-' + (F.items.length - 1))?.focus(); },
   tirai: d => { F.items.splice(d.i, 1); if (!F.items.length) F.items.push({ name: '', cents: 0, who: [] }); redesenha(); },
   somai: d => { const s = F.items.reduce((a, i) => a + i.cents, 0); if (!s) return toast('Coloque o valor dos itens primeiro.'); F.total = Math.round(s * (100 + +d.t) / 100); redesenha(); },
-  limpar: () => { store.set('racha_rasc_' + gid, null); F = null; render(false, true); scrollTo(0, 0); },
+  limpar: () => { foto = null; store.set('racha_rasc_' + gid, null); F = null; render(false, true); scrollTo(0, 0); },
   copix: () => P.total && copiar(pixCode(M(P.to).pix, P.total), 'Código Pix copiado. Cole no app do banco.'), cochave: () => copiar(M(P.to).pix.key, 'Chave copiada.'),
   apagar: async d => { if (await op({ op: 'entry.delete', id: d.id })) { voltar(); toast('Foi para a lixeira.', 'Desfazer', () => op({ op: 'entry.restore', id: d.id }, 'Restaurado.')); } },
   restaurar: d => op({ op: 'entry.restore', id: d.id }, 'Restaurado.'),
@@ -352,7 +378,7 @@ const A = {
   exportar: async () => {
     try {
       const d = await api(`g/${gid}/backup`), q = s => { s = String(s); if (/^[=+\-@]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; }, r = c => (c / 100).toFixed(2).replace('.', ','), ms = d.members;
-      const csv = '\ufeff' + [['Data', 'Tipo', 'Descrição', 'Categoria', 'Pagou', 'Recebeu', 'Total', 'Situação', ...ms.map(m => 'Parte de ' + m.name)], ...d.entries.slice().sort((a, b) => a.date < b.date ? -1 : 1).map(e => [e.date.split('-').reverse().join('/'), e.kind === 'exp' ? 'Gasto' : 'Acerto', e.desc || '', CATS[e.cat] || '', M(e.payer || e.from).name, e.to ? M(e.to).name : '', r(e.total), e.del ? 'Na lixeira' : 'Vale', ...ms.map(m => e.shares?.[m.id] ? r(e.shares[m.id]) : '')])].map(l => l.map(q).join(';')).join('\r\n');
+      const csv = '\ufeff' + [['Data', 'Tipo', 'Descrição', 'Categoria', 'Pagou', 'Recebeu', 'Foto', 'Total', 'Situação', ...ms.map(m => 'Parte de ' + m.name)], ...d.entries.slice().sort((a, b) => a.date < b.date ? -1 : 1).map(e => [e.date.split('-').reverse().join('/'), e.kind === 'exp' ? 'Gasto' : 'Acerto', e.desc || '', CATS[e.cat] || '', e.kind === 'exp' ? Object.entries(paidBy(e)).map(([i, v]) => M(i).name + (e.payers ? ' ' + brl(v) : '')).join(' + ') : M(e.from).name, e.to ? M(e.to).name : '', e.photo ? 'Sim' : '', r(e.total), e.del ? 'Na lixeira' : 'Vale', ...ms.map(m => e.shares?.[m.id] ? r(e.shares[m.id]) : '')])].map(l => l.map(q).join(';')).join('\r\n');
       const nome = `racha-${today()}.csv`, f = new File([csv], nome, { type: 'text/csv' });
       if (navigator.canShare?.({ files: [f] })) try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; }
       const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = nome; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); toast('Cópia baixada. Abre no Excel ou no Google Planilhas.');
@@ -369,6 +395,7 @@ app.addEventListener('input', e => {
   const money = () => { const c = cents(t.value); t.value = din(c); t.setSelectionRange?.(t.value.length, t.value.length); return c; };
   if (t.id === 'total') { F.total = money(); reconta(); }
   else if (d.val) { F.vals[d.val] = money(); reconta(); }
+  else if (d.pay) { const v = money(); if (v) F.pays[d.pay] = v; else delete F.pays[d.pay]; reconta(); }
   else if (d.iv) { F.items[d.iv].cents = money(); reconta(); }
   else if (d.in) { F.items[d.in].name = t.value; guarda(); }
   else if (t.id === 'desc') { F.desc = t.value; if (F.auto) { const c = ADIV.find(([, r]) => r.test(t.value))?.[0] || 'outros'; if (c !== F.cat) { F.cat = c; $('#cats').innerHTML = cats(); $('#cats [aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); } } guarda(); }
@@ -378,6 +405,8 @@ app.addEventListener('input', e => {
   else if (t.id === 'busca') { busca = t.value; $('#res').innerHTML = resultado(); }
   else if (d.n) nomes[d.n] = t.value;
 });
+
+app.addEventListener('change', async e => { if (e.target.id !== 'foto' || !e.target.files[0]) return; const f = F; try { const u = await encolhe(e.target.files[0]); if (F === f) { foto = u; F.photo = null; redesenha(); } } catch (x) { toast(x.message); } });
 
 const E = {
   async entrar() {
@@ -389,7 +418,11 @@ const E = {
     F.desc = F.desc.trim(); const s = splitDe(F), r = computeShares(F.total, s);
     if (!F.total) { $('#total').focus(); return toast('Coloque o valor do gasto.'); }
     if (!F.desc) { $('#desc').focus(); return toast('Escreva o que foi o gasto.'); } if (r.error) return toast(r.error); if (!F.date) return toast('Escolha a data.');
-    const aqui = location.hash, novo = !F.id0, res = await lancar({ op: 'expense.save', id: F.id, ...(F.id0 && { baseRev: F.baseRev }), desc: F.desc, cat: F.cat, date: F.date, payer: F.payer, total: F.total, split: s });
+    if (erroPag()) return toast(erroPag());
+    const igual = !F.id0 && !F.pode && vivos().find(e => e.kind === 'exp' && e.id !== F.id && e.total === F.total && e.date === F.date);
+    if (igual) return toast(`${M(igual.by).name} já lançou ${igual.desc}, ${brl(igual.total)}, no mesmo dia. É outro gasto?`, 'Salvar', () => { if (F) { F.pode = true; $('form[data-f=gasto]')?.requestSubmit(); } });
+    const pid = foto ? newId() : F.photo;
+    const aqui = location.hash, novo = !F.id0, res = await lancar({ op: 'expense.save', id: F.id, ...(F.id0 && { baseRev: F.baseRev }), desc: F.desc, cat: F.cat, date: F.date, payer: F.payer, ...(F.multi && { payers: F.pays }), ...(pid && { photo: pid }), ...(foto && { foto }), total: F.total, split: s }); foto = null;
     if (novo) store.set('racha_rasc_' + gid, null); if (location.hash === aqui) { F = null; if (novo) ir('gastos', true); else voltar(); } else render(true);
     toast(res === 'ok' ? 'Gasto salvo.' : 'Sem internet. Ficou guardado neste celular e sobe sozinho.');
   },

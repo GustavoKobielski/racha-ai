@@ -19,7 +19,7 @@ test('20 mil cenários aleatórios fecham em zero', () => {
       const r = computeShares(total, split); if (r.error) continue;
       assert.equal(S(r.shares), total);
       if (mode === 'equal') { const v = Object.values(r.shares); assert.ok(Math.max(...v) - Math.min(...v) <= 1); }
-      es.push({ kind: 'exp', payer: ids[R(7)], total, shares: r.shares });
+      const cut = R(total + 1), [p, q] = [ids[R(7)], ids[R(7)]]; es.push({ kind: 'exp', payer: p, ...(p !== q && { payers: { [p]: cut, [q]: total - cut } }), total, shares: r.shares });
     }
     es.push({ kind: 'pay', from: 'a', to: 'b', total: R(9999) });
     const b = balances(ids, es), bal = Object.fromEntries(ids.map(i => [i, b[i].bal]));

@@ -112,3 +112,5 @@ input:focus{border-color:var(--link);outline:0}input::placeholder{color:var(--mu
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 select{background-image:linear-gradient(45deg,#0000 50%,currentColor 50%),linear-gradient(-45deg,#0000 50%,currentColor 50%);background-size:7px 7px;background-position:calc(100% - 25px) 50%,calc(100% - 18px) 50%;background-repeat:no-repeat}
 .porta{min-height:100dvh;display:grid;align-content:center;gap:22px;text-align:center;border-radius:0!important}.porta>h1{flex:none}
+.some{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}.foto{width:100%;border-radius:14px;display:block;background:var(--soft)}.mini{width:64px;height:64px;object-fit:cover;border-radius:12px;flex:none}h2.tit{margin-bottom:14px}label.btn{cursor:pointer}
+#toast button{white-space:nowrap}

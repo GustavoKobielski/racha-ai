@@ -1,8 +1,8 @@
 import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { computeShares, normalizePix, brl } from '../../public/calc.js';
+import { computeShares, checkPayers, paidBy, normalizePix, brl } from '../../public/calc.js';
 
-import { Err, live, put, change, readGroup, repair } from '../lib/store.mjs';
+import { Err, live, photos, put, change, readGroup, repair } from '../lib/store.mjs';
 
 const kdf = promisify(scrypt);
 const sha = s => createHash('sha256').update(s).digest('hex');
@@ -62,7 +62,7 @@ function cleanSplit(doc, s) {
     return { mode: 'items', items: s.items.map(i => ({ name: String(i.name || '').trim().slice(0, 40), cents: cents(i.cents), who: ids(i.who) })) };
   bad('Divisão inválida.');
 }
-const canEdit = (d, me, e) => [d.meta.admin, e.by, e.payer, e.from, e.to].includes(me);
+const canEdit = (d, me, e) => [d.meta.admin, e.by, e.from, e.to, ...(e.kind === 'exp' ? Object.keys(paidBy(e)) : [])].includes(me);
 const label = (d, e) => e.kind === 'exp' ? `${e.desc} (${brl(e.total)})` : `pagamento de ${name(d, e.from)} para ${name(d, e.to)} (${brl(e.total)})`;
 const adminOnly = (d, me) => { if (d.meta.admin !== me) throw new Err(403, `Só ${name(d, d.meta.admin)}, que administra o grupo, pode fazer isso.`); };
 const noRight = (d, what) => { throw new Err(403, `Só quem lançou, quem pagou ou ${name(d, d.meta.admin)} pode ${what}.`); };
@@ -71,6 +71,7 @@ const gone = () => bad('Esse lançamento não existe mais.');
 
 async function upsert(d, me, o, fresh) {
   const key = ekey(d, o.id);
+  if (fresh.photo && !await photos().getMetadata(`${d.meta.id}/${fresh.photo}`)) bad('A foto não chegou ao servidor. Tente de novo.');
   if (o.baseRev == null) {
     if (d.entries.length >= 3000) bad('Esse grupo chegou no limite de lançamentos.');
     const e = { id: o.id, ...fresh, rev: 1, at: Date.now(), by: me };
@@ -93,8 +94,14 @@ const ops = {
   'expense.save'(d, me, o) {
     const total = cents(o.total), split = cleanSplit(d, o.split), r = computeShares(total, split);
     if (r.error) bad(r.error);
-    if (!d.members.some(m => m.id === o.payer)) bad('Escolha quem pagou.');
-    return upsert(d, me, o, { kind: 'exp', desc: text(o.desc, 60, 'a descrição'), cat: CATS.includes(o.cat) ? o.cat : 'outros', date: date(o.date), payer: o.payer, total, split, shares: r.shares });
+    let payers, payer = o.payer;
+    if (o.payers) {
+      payers = cleanSplit(d, { mode: 'exact', vals: o.payers }).vals; const e = checkPayers(total, payers); if (e) bad(e);
+      payer = Object.keys(payers).sort((a, b) => payers[b] - payers[a])[0]; if (Object.keys(payers).length < 2) payers = undefined;
+    }
+    if (!d.members.some(m => m.id === payer)) bad('Escolha quem pagou.');
+    const photo = o.photo ? uid(o.photo) : undefined;
+    return upsert(d, me, o, { payers, photo, kind: 'exp', desc: text(o.desc, 60, 'a descrição'), cat: CATS.includes(o.cat) ? o.cat : 'outros', date: date(o.date), payer, total, split, shares: r.shares });
   },
   'pay.save'(d, me, o) {
     member(d, o.from); member(d, o.to); if (o.from === o.to) bad('Escolha duas pessoas diferentes.');
@@ -138,7 +145,7 @@ const ops = {
   },
   'member.remove'(d, me, o) {
     adminOnly(d, me); const m = member(d, o.id); if (m.id === me) bad('Quem administra não pode sair do grupo.');
-    if (d.entries.some(e => !e.del && ([e.payer, e.from, e.to].includes(m.id) || e.shares?.[m.id]))) bad(`${m.name} está em algum lançamento, então não dá para remover sem bagunçar a conta.`);
+    if (d.entries.some(e => !e.del && ([e.payer, e.from, e.to].includes(m.id) || e.payers?.[m.id] || e.shares?.[m.id]))) bad(`${m.name} está em algum lançamento, então não dá para remover sem bagunçar a conta.`);
     return change(mkey(d, m.id), x => note({ ...x, gone: Date.now() }, me, `removeu ${m.name} do grupo`));
   },
   'group.rename'(d, me, o) { adminOnly(d, me); const n = text(o.name, 40, 'o nome do grupo'); return change(`${d.meta.id}/meta`, g => note({ ...g, name: n }, me, `mudou o nome do grupo para ${n}`)); },
@@ -147,7 +154,7 @@ const ops = {
 async function handle(req) {
   const url = new URL(req.url), p = url.pathname.replace(/^\/api\//, '').split('/');
   let body = {};
-  if (req.method === 'POST') {
+  if (req.method === 'POST' && p[2] !== 'photo') {
     if (!(req.headers.get('content-type') || '').includes('application/json')) bad('Formato inválido.');
     const raw = await req.text(); if (raw.length > 100_000) bad('Conteúdo grande demais.');
     try { body = JSON.parse(raw) || {}; } catch { bad('Formato inválido.'); }
@@ -168,6 +175,18 @@ async function handle(req) {
   }
   if (p[0] !== 'g' || !p[1]) throw new Err(404, 'Endereço não encontrado.');
   const gid = okGid(p[1]);
+  if (p[2] === 'photo') {
+    const w = await who(req, gid); if (!w) throw new Err(401, 'Sua sessão terminou. Entre de novo.');
+    const key = `${gid}/${uid(p[3] || '')}`;
+    if (req.method === 'GET') {
+      const b = await photos().get(key, { type: 'arrayBuffer' }); if (!b) throw new Err(404, 'Foto não encontrada.');
+      return new Response(b, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' } });
+    }
+    if (req.method !== 'POST') throw new Err(405, 'Método não aceito.');
+    const b = await req.arrayBuffer(), h = new Uint8Array(b, 0, Math.min(3, b.byteLength));
+    if (b.byteLength > 2_000_000) bad('A foto ficou grande demais.'); if (h[0] !== 0xff || h[1] !== 0xd8 || h[2] !== 0xff) bad('Envie uma foto.');
+    await photos().set(key, b, { onlyIfNew: true }); return json({ ok: true });
+  }
   if (req.method === 'GET' && (!p[2] || p[2] === 'backup')) {
     const [w, d] = await Promise.all([who(req, gid), load(gid)]);
     const inv = url.searchParams.get('inv');
