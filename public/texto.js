@@ -48,15 +48,10 @@ export const REGRA = { conta: { min: 4, max: 60, oque: 'o nome', duas: true, pes
 const CONHECIDAS = new Set('gelo uber agua luau cafe suco pipa isca pneu bolo coca rede bola vela copo taxa bike açai acai janta lanch carne arroz peixe chopp vinho vodka pizza barco posto hotel sushi pedra corda papel milho leite fruta bolsa pastel festa praia racha ceia mesa jogo cama gaso doce sopa kart cine trem taxi moto lava boia prato feira conta multa toalha camarao'.split(' '));
 export const duvidoso = s => { const p = palavras(s); return p.length === 1 && p[0].length <= 5 && !CONHECIDAS.has(p[0]) && !CURTAS.has(p[0]); };
 
-const COMUNS = new Set('12345678 123456789 1234567890 password senha123 senha1234 senhasenha minhasenha qwertyui qwerty123 brasil123 brasil2026 flamengo corinthians palmeiras saopaulo gremio123 internacional iloveyou princesa familia deusefiel jesus123 jesuscristo mudar123 admin123 administrador abc12345 abcd1234 11111111 00000000 87654321 123123123 1q2w3e4r feliz2026 feliz2027 anonovo2027 praia2026 praia2027'.split(' '));
-export function problemaSenha(pw, { login = '', nome = '' } = {}) {
-  pw = String(pw ?? ''); const l = pw.toLowerCase(), b = base(pw);
-  if ([...pw].length < 8) return 'A senha precisa ter pelo menos 8 caracteres.';
-  if (pw.length > 128) return 'A senha está longa demais.';
-  if (COMUNS.has(l) || new Set(l).size < 4 || /^(.{1,4})\1+$/.test(l) || TODAS.some(s => s.includes(l))) return 'Essa senha é muito fácil de adivinhar. Tente juntar três ou quatro palavras.';
-  if (login && b.replace(/[^a-z]/g, '') === base(login).replace(/[^a-z]/g, '')) return 'A senha não pode ser o seu login.';
-  if (nome && palavras(nome).some(p => p.length >= 3 && b.replace(/[^a-z]/g, '') === p)) return 'A senha não pode ser só o seu nome com números.';
+const DOMINIO = { 'gmail.con': 'gmail.com', 'gmail.com.br': 'gmail.com', 'gmial.com': 'gmail.com', 'gmai.com': 'gmail.com', 'gamil.com': 'gmail.com', 'gnail.com': 'gmail.com', 'gmail.co': 'gmail.com', 'hotmail.con': 'hotmail.com', 'hotmal.com': 'hotmail.com', 'hotmial.com': 'hotmail.com', 'outlok.com': 'outlook.com', 'outlook.con': 'outlook.com', 'iclod.com': 'icloud.com', 'icloud.con': 'icloud.com', 'yaho.com.br': 'yahoo.com.br' };
+export function problemaEmail(v) {
+  v = String(v ?? '').trim().toLowerCase(); if (!v) return 'Coloque o seu e-mail.';
+  if (v.length > 254 || !/^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(v) || /\.\.|^\.|\.@/.test(v)) return 'Esse e-mail não parece certo.';
+  const [u, d] = v.split('@'); if (DOMINIO[d]) return `Você quis dizer ${u}@${DOMINIO[d]}?`;
   return null;
 }
-export const loginDe = nome => { const p = palavras(nome); return ((p[0] || '') + (p.length > 1 ? '.' + p.at(-1) : '')).slice(0, 20); };
-export const problemaLogin = l => /^[a-z][a-z0-9._]{2,19}$/.test(l) && !/[._]{2}|[._]$/.test(l) ? null : 'O login usa de 3 a 20 letras minúsculas, números, ponto ou _, e começa com letra.';

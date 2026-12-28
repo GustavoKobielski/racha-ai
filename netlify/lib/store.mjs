@@ -7,7 +7,7 @@ const loja = name => () => getStore({ name, consistency: 'strong' });
 // Um registro por coisa. Duas pessoas lançando ao mesmo tempo escrevem em registros
 // diferentes, então nada se sobrescreve.
 //   racha:        {grupo}/meta, {grupo}/m/{pessoa}, {grupo}/a/{convite}, {grupo}/e/{lançamento}
-//   racha-contas: cfg, acc/{conta}, login/{login}, sess/{conta}/{hash}, mem/{conta}/{grupo}, reset/{hash}, lim/{hash}, log/{quando}
+//   racha-contas: cfg, acc/{conta}, mail/{hash}, sess/{conta}/{hash}, mem/{conta}/{grupo}, link/{hash}, chal/{id}, lim/{hash}, log/{quando}
 export const live = loja('racha');
 export const contas = loja('racha-contas');
 export const photos = loja('racha-comprovantes'); // gravadas uma vez, nunca alteradas
@@ -38,7 +38,7 @@ function cofre(st, prefixo, copia) {
   const get = key => st().get(key, { type: 'json' });
   return { put, change, get };
 }
-// Convites não vão para o backup. Do acesso vai só o hash da senha, nunca sessão nem link.
+// Convite, sessão e link de acesso não vão para o backup.
 export const G = cofre(live, '', (k, o) => k.split('/')[1] === 'a' ? null : o);
 export const C = cofre(contas, 'contas/', (k, o) => /^(acc|mem|cfg)/.test(k) ? o : null);
 
@@ -79,7 +79,7 @@ export async function repair(gid) {
   for (const key of cop) { const b = key.slice(0, key.lastIndexOf('/')); if (!(last.get(b) >= key)) last.set(b, key); }
   let restored = 0;
   for (const [b, key] of last) { const k = conta ? b.slice(pre.length) : b; if (!have.has(k)) { const o = await saved().get(key, { type: 'json' }); if (o && (await st().setJSON(k, o, { onlyIfNew: true })).modified !== false) restored++; } }
-  if (conta) for (const [, a] of await lerTodos(contas, await listar(contas, 'acc/'))) if (a.login && !a.deleted) { const r = await contas().setJSON('login/' + a.login, { uid: a.id }, { onlyIfNew: true }); if (r.modified) restored++; }
+  if (conta) for (const [, a] of await lerTodos(contas, await listar(contas, 'acc/'))) if (a.email && !a.deleted) { const r = await contas().setJSON('mail/' + createHash('sha256').update(a.email).digest('hex'), { uid: a.id }, { onlyIfNew: true }); if (r.modified) restored++; }
   return { entries: [...last.keys()].filter(k => k.includes('/e/')).length, versions: cop.length, restored };
 }
 export async function apagaCopias(prefix) { for (const k of await listar(saved, prefix)) await tenta(() => saved().delete(k), 'apagar cópia'); }

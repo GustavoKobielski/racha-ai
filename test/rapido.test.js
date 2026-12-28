@@ -1,0 +1,10 @@
+import test from 'node:test'; import assert from 'node:assert/strict'; import { entende } from '../public/rapido.js';
+const P = [['k', 'Kiko'], ['b', 'Bruno'], ['c', 'Caio'], ['d', 'Duda'], ['j', 'João'], ['a', 'Ana'], ['p', 'Ana Paula']].map(([id, name]) => ({ id, name })), T = P.map(p => p.id);
+const casos = {
+  'cerveja 80': [8000, 'Cerveja'], '80 cerveja': [8000, 'Cerveja'], 'uber 23,50': [2350, 'Uber'], 'uber 23.5': [2350, 'Uber'], 'R$ 1.250,90 aluguel do apê': [125090, 'Aluguel do apê'], '2 fardos de cerveja 80': [8000, '2 fardos de cerveja'], 'gastei 45 reais no mercado': [4500, 'Mercado'], 'mercado 1.200': [120000, 'Mercado'],
+  'gelo R$ 12 pacote 3': [1200, 'Gelo pacote 3'], 'quarto 302 aluguel 900 reais': [90000, 'Quarto 302 aluguel'], 'mercado 120 Bruno pagou': [12000, 'Mercado', 'b'], 'mercado 120 pago pela duda': [12000, 'Mercado', 'd'], 'joão pagou 60 de gasolina': [6000, 'Gasolina', 'j'],
+  'pizza 90 com Caio e Duda': [9000, 'Pizza', 'k', ['k', 'c', 'd']], 'gin 100 só bruno e caio': [10000, 'Gin', 'k', ['b', 'c']], 'churrasco 300 menos ana paula': [30000, 'Churrasco', 'k', T.filter(x => x !== 'p')], 'churrasco 300 sem o João': [30000, 'Churrasco', 'k', T.filter(x => x !== 'j')], 'cerveja sem álcool 40': [4000, 'Cerveja sem álcool'], 'jantar 210 entre eu, bruno e ana': [21000, 'Jantar', 'k', ['k', 'b', 'a']],
+  'uber 30 ontem': [3000, 'Uber', 'k', null, '2026-12-27'], 'sorvete 15 anteontem bruno pagou': [1500, 'Sorvete', 'b', null, '2026-12-26'], 'cerveja': [0, 'Cerveja'], '50': [5000, ''], 'Anabela 30': [3000, 'Anabela'], 'pão 10,5': [1050, 'Pão'],
+};
+test('entende o jeito que a galera escreve', () => { for (const [f, [t, d, p = 'k', w = null, dt = '2026-12-28']] of Object.entries(casos)) assert.deepEqual(entende(f, P, 'k', '2026-12-28'), { total: t, desc: d, payer: p, who: w, date: dt }, f); });
+test('não quebra com nada estranho', () => { for (const f of ['', '   ', '(((', '99999999999', 'a'.repeat(5000), '$$$ 0', '\\d+ 5']) entende(f, [...P, { id: 'x', name: '(a+)+$' }], 'k', '2026-12-28'); });

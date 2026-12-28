@@ -1,7 +1,6 @@
 import { Err, live, saved, contas, photos, G, C, listar, lerTodos, readGroup, repair } from '../lib/store.mjs';
 import * as K from '../lib/contas.mjs';
 import { computeShares, checkPayers, paidBy, balances, brl } from '../../public/calc.js';
-import { problemaSenha } from '../../public/texto.js';
 
 const { bad, rid, texto } = K, DIA = 864e5, MIN = 6e4, CORES = 12;
 const json = (o, status = 200, h = {}) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...h } });
@@ -22,7 +21,7 @@ const convite = () => ({ inv: rid(20), exp: Date.now() + 7 * DIA });
 const vale = i => i?.inv && i.exp > Date.now();
 const porConvite = (d, inv) => typeof inv === 'string' && inv.length === 20 ? ativos(d).find(m => !m.uid && vale(d.inv[m.id]) && d.inv[m.id].inv === inv) : null;
 const view = (d, me, u) => ({
-  id: d.meta.id, name: d.meta.name, admin: d.meta.admin, closed: d.meta.closed || null, v: d.v, me, user: { name: u.name, login: u.login, role: u.role },
+  id: d.meta.id, name: d.meta.name, admin: d.meta.admin, closed: d.meta.closed || null, v: d.v, me, user: { name: u.name, email: u.email, role: u.role, keys: (u.keys || []).length },
   members: d.members.map(m => ({ id: m.id, name: m.name, color: m.color, pix: m.pix, pixAt: m.pixAt, gone: m.gone, claimed: !!m.uid, ...(me === d.meta.admin && !m.gone && !m.uid && vale(d.inv[m.id]) && { inv: d.inv[m.id].inv, exp: d.inv[m.id].exp }) })),
   entries: d.entries.map(({ log, ...e }) => e),
   log: [d.meta, ...d.members, ...d.entries].flatMap(o => (o.log || []).map(l => ({ ...l, e: o.kind ? o.id : undefined }))).sort((a, b) => b.t - a.t).slice(0, 400),
@@ -91,6 +90,12 @@ const ops = {
     if (!e) sumiu(); if (!e.del) return null; if (e.kind === 'exp') aberto(d); if (!podeEditar(d, me, e) && e.delBy !== me) semDireito(d, 'restaurar');
     delete e.del; delete e.delBy; e.rev++; return nota(e, me, `restaurou ${rotulo(d, e)}`);
   }),
+  // Conversa em cada lançamento. "Tem erro" acende um aviso para todos até alguém resolver.
+  'entry.comment': (d, me, o) => G.change(ekey(d, o.id), e => {
+    if (!e) sumiu(); const txt = String(o.text || '').replace(/\s+/g, ' ').trim(); if (!txt) bad('Escreva o comentário.'); if ([...txt].length > 200) bad('O comentário está longo demais (até 200 letras).');
+    e.com = [...(e.com || []), { by: me, t: Date.now(), txt, ...(o.flag === true && { flag: true }) }].slice(-100); if (o.flag === true) { e.flag = { by: me, t: Date.now() }; nota(e, me, `avisou que tem erro em ${rotulo(d, e)}`); } return e;
+  }),
+  'entry.solve': (d, me, o) => G.change(ekey(d, o.id), e => { if (!e) sumiu(); if (!e.flag) return null; if (e.flag.by !== me && !podeEditar(d, me, e)) semDireito(d, 'marcar como resolvido'); delete e.flag; return nota(e, me, `marcou como resolvido: ${rotulo(d, e)}`); }),
   async 'member.add'(d, me, o) {
     const n = livre(d, o.name); if (d.members.length >= 60) bad('O limite é de 60 pessoas por grupo.');
     const m = { id: rid(6), name: n, color: d.members.length % CORES, pix: null, uid: null, at: Date.now() };
@@ -126,7 +131,7 @@ async function entraNoGrupo(ctx, u, gid, inv) {
   const d = await load(gid), m = porConvite(d, inv); if (!m) throw new Err(404, `Esse convite não vale mais. Peça outro para quem administra o grupo.`);
   if (ativos(d).some(x => x.uid === u.id)) bad(`Você já está nesse grupo como ${ativos(d).find(x => x.uid === u.id).name}.`);
   await G.change(`${gid}/a/${m.id}`, a => { if (a?.inv !== inv || !vale(a)) throw new Err(409, 'Esse convite acabou de ser usado em outro celular.'); return { usado: Date.now(), por: u.id }; });
-  await G.change(`${gid}/m/${m.id}`, x => { if (x.uid) throw new Err(409, 'Alguém já entrou nesse lugar.'); return nota({ ...x, uid: u.id, pix: u.pix || null, pixAt: u.pixAt || null }, m.id, `entrou no grupo com a conta ${u.login}`); });
+  await G.change(`${gid}/m/${m.id}`, x => { if (x.uid) throw new Err(409, 'Alguém já entrou nesse lugar.'); return nota({ ...x, uid: u.id, pix: u.pix || null, pixAt: u.pixAt || null }, m.id, 'entrou no grupo'); });
   await C.put(`mem/${u.id}/${gid}`, { mid: m.id, at: Date.now() });
 }
 const meusGrupos = async u => (await Promise.all((await K.grupos(u.id)).map(async g => { const m = await G.get(g.gid + '/meta'); return m && { id: g.gid, name: m.name, closed: !!m.closed }; }))).filter(Boolean).sort((a, b) => a.closed - b.closed || a.name.localeCompare(b.name));
@@ -142,16 +147,16 @@ async function painelAdm() {
   const metas = await lerTodos(live, Object.keys(gs).map(g => g + '/meta'));
   return {
     open: c.open, now: n,
-    users: accs.map(([, u]) => u).filter(u => !u.deleted).map(u => ({ id: u.id, name: u.name, about: u.about, login: u.login, role: u.role, blocked: !!u.blocked, at: u.at, groups: por[u.id]?.g || 0, devices: por[u.id]?.d || 0, seen: por[u.id]?.seen || null })).sort((a, b) => (b.seen || b.at) - (a.seen || a.at)),
+    users: accs.map(([, u]) => u).filter(u => !u.deleted).map(u => ({ id: u.id, name: u.name, about: u.about, email: u.email, role: u.role, blocked: !!u.blocked, pede: u.pede || null, keys: (u.keys || []).length, at: u.at, groups: por[u.id]?.g || 0, devices: por[u.id]?.d || 0, seen: por[u.id]?.seen || null })).sort((a, b) => (b.seen || b.at) - (a.seen || a.at)),
     groups: metas.map(([k, m]) => ({ id: m.id, name: m.name, at: m.at, closed: !!m.closed, ...gs[m.id] })).sort((a, b) => b.at - a.at),
     events: (await lerTodos(contas, logs.sort().slice(0, 150))).map(([, e]) => e),
   };
 }
 const adm = {
-  async 'user.reset'(ctx, u, a) { const t = await K.novoReset(a.id); await K.evento(ctx, 'adm', `gerou link de senha nova para ${a.login}`, u); return { token: t, name: a.name }; },
-  async 'user.block'(ctx, u, a, o) { await C.change('acc/' + a.id, x => ({ ...x, blocked: o.on ? Date.now() : null })); if (o.on) await K.derruba(a.id); await K.evento(ctx, 'adm', `${o.on ? 'bloqueou' : 'desbloqueou'} ${a.login}`, u); },
-  async 'user.logout'(ctx, u, a) { await K.derruba(a.id); await K.evento(ctx, 'adm', `desconectou ${a.login} de todos os aparelhos`, u); },
-  async 'user.role'(ctx, u, a, o) { await C.change('acc/' + a.id, x => ({ ...x, role: o.on ? 'admin' : 'user' })); await K.derruba(a.id); await K.evento(ctx, 'adm', `${o.on ? 'deu' : 'tirou'} administração ${o.on ? 'para' : 'de'} ${a.login}`, u); },
+  async 'user.link'(ctx, u, a) { const t = await K.novoLink(a.id); await K.evento(ctx, 'adm', `gerou um link de acesso para ${a.name}`, u); return { token: t, name: a.name }; },
+  async 'user.keys'(ctx, u, a) { await C.change('acc/' + a.id, x => ({ ...x, keys: [] })); await K.derruba(a.id); await K.evento(ctx, 'adm', `zerou os acessos de ${a.name}`, u); },
+  async 'user.block'(ctx, u, a, o) { await C.change('acc/' + a.id, x => ({ ...x, blocked: o.on ? Date.now() : null })); if (o.on) await K.derruba(a.id); await K.evento(ctx, 'adm', `${o.on ? 'bloqueou' : 'desbloqueou'} ${a.name}`, u); },
+  async 'user.role'(ctx, u, a, o) { await C.change('acc/' + a.id, x => ({ ...x, role: o.on ? 'admin' : 'user' })); await K.derruba(a.id); await K.evento(ctx, 'adm', `${o.on ? 'deu' : 'tirou'} administração ${o.on ? 'para' : 'de'} ${a.name}`, u); },
   'user.delete': (ctx, u, a) => K.apagaConta(ctx, a, u),
 };
 
@@ -174,19 +179,21 @@ async function handle(req, ctx) {
 
   // ----- entrar e criar conta
   if (rota === 'me' && !post) { if (u) return json(await euTudo(u)); const c = await K.cfg(); return json({ anon: true, setup: c.setup, open: c.open }); }
-  if (rota === 'auth/setup' && post) { const n = await K.primeiroAdm(ctx, b); return json(await euTudo({ ...n, sudo: true }), 201, await K.sessao(ctx, n)); }
-  if (rota === 'auth/login' && post) { const n = await K.entra(ctx, b); if (u) await contas().delete(u.key); return json(await euTudo({ ...n, sudo: true }), 200, await K.sessao(ctx, n)); }
+  if (rota === 'auth/setup' && post) { const n = await K.primeiroAdm(ctx, b); return json({ ...await euTudo(n), code: await K.novoCodigo(ctx, n) }, 201, await K.sessao(ctx, n)); }
+  if (rota === 'auth/pk/begin' && post) { await K.limite('ip-' + ctx.ip, 60, 10 * MIN); return json(await K.pedeChave(ctx, b.sudo ? u || bad('Entre de novo.') : null)); }
+  if (rota === 'auth/pk/login' && post) { const n = await K.entra(ctx, b); if (u) await contas().delete(u.key); return json(await euTudo(n), 200, await K.sessao(ctx, n)); }
+  if (rota === 'auth/ask' && post) { await K.pedeAcesso(ctx, b.email); return json({ ok: true }); }
+  if (rota === 'auth/recover' && post) { const n = await K.recupera(ctx, b); return json({ ...await euTudo(n), code: await K.novoCodigo(ctx, n) }, 200, await K.sessao(ctx, n)); }
+  if (rota === 'auth/link') {
+    await K.limite('link-' + ctx.ip, 30, 60 * MIN); if (!post) return json({ name: (await K.verLink(url.searchParams.get('t'))).name });
+    const n = await K.usaLink(ctx, b.token); return json(await euTudo(n), 200, await K.sessao(ctx, n));
+  }
   if (rota === 'auth/signup' && post) {
     await K.limite('criar-' + ctx.ip, 15, 60 * MIN);
     if (b.inv) { if (!porConvite(await load(String(b.gid || '')), b.inv)) throw new Err(404, 'Esse convite não vale mais. Peça outro para quem administra o grupo.'); }
     else if (!(await K.cfg()).open) throw new Err(403, 'O cadastro é só por convite.');
     const n = await K.criaConta(ctx, b); if (b.inv) await entraNoGrupo(ctx, n, b.gid, b.inv);
-    return json(await euTudo({ ...n, sudo: true }), 201, await K.sessao(ctx, n));
-  }
-  if (rota === 'auth/reset') {
-    await K.limite('reset-' + ctx.ip, 30, 60 * MIN); const n = await K.doReset(post ? b.token : url.searchParams.get('t')); if (!post) return json({ name: n.name, login: n.login });
-    const e = problemaSenha(b.password, { login: n.login, nome: n.name }); if (e) bad(e);
-    await K.trocaSenha(ctx, n, b.password); return json(await euTudo({ ...n, sudo: true }), 200, await K.sessao(ctx, n));
+    return json(await euTudo(n), 201, await K.sessao(ctx, n));
   }
 
   // ----- quem chega num grupo sem ser dele
@@ -194,23 +201,27 @@ async function handle(req, ctx) {
     const inv = url.searchParams.get('inv'), d = await load(p[1]).catch(e => { if (e.status === 404 && !u) return null; throw e; }), m = u && d && ativos(d).find(x => x.uid === u.id);
     if (m) { if (!inv && url.searchParams.get('v') === d.v) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } }); return json(view(d, m.id, u)); }
     const w = d && porConvite(d, inv); // sem convite válido, nem o nome do grupo aparece
-    return json({ locked: true, user: u ? { name: u.name, login: u.login } : null, badInv: !!inv && !w, ...(w && { name: d.meta.name, who: { id: w.id, name: w.name, color: w.color } }) });
+    return json({ locked: true, user: u ? { name: u.name, email: u.email } : null, badInv: !!inv && !w, ...(w && { name: d.meta.name, who: { id: w.id, name: w.name, color: w.color } }) });
   }
   if (!u) throw new Err(401, 'Sua sessão terminou. Entre de novo.');
 
   // ----- minha conta
   if (rota === 'auth/logout' && post) { await contas().delete(u.key); return json({ ok: true }, 200, K.cookie('', 0)); }
-  if (rota === 'auth/confirm' && post) { await K.confirma(ctx, u, b.password); return json({ ok: true }); }
-  if (rota === 'auth/password' && post) { K.precisaSenha(u); await K.trocaSenha(ctx, u, b.password); return json({ ok: true }, 200, await K.sessao(ctx, u)); }
-  if (rota === 'me' && post) { const name = texto(b.name, 'conta'), about = texto(b.about, 'sobre'); await C.change('acc/' + u.id, a => a.name === name && a.about === about ? null : { ...a, name, about }); return json(await euTudo({ ...u, name, about })); }
-  if (rota === 'me/pix' && post) { K.precisaSenha(u); await K.salvaPix(ctx, u, b); return json(await euTudo({ ...await C.get('acc/' + u.id), sudo: true })); }
+  if (rota === 'auth/pk/sudo' && post) { await K.confirma(ctx, u, b); return json({ ok: true }); }
+  if (rota === 'auth/pk/new-begin' && post) return json(await K.chaveNova(ctx, u));
+  const eu = async (h = {}) => json(await euTudo(await C.get('acc/' + u.id)), 200, h);
+  if (rota === 'auth/pk/new' && post) { await K.guardaChave(ctx, u, b); return eu(); }
+  if (rota === 'auth/pk/remove' && post) { await K.tiraChave(ctx, u, b.id); return eu(); }
+  if (rota === 'auth/code' && post) { K.soAdm(u); K.precisaConfirmar(u); return json({ code: await K.novoCodigo(ctx, u) }); }
+  if (rota === 'me' && post) { await K.trocaDados(ctx, u, b); return eu(); }
+  if (rota === 'me/pix' && post) { K.precisaConfirmar(u); await K.salvaPix(ctx, u, b); return eu(); }
   if (rota === 'me/devices' && !post) return json((await lerTodos(contas, await listar(contas, `sess/${u.id}/`))).map(([k, s]) => ({ id: K.sha(k).slice(0, 12), de: s.de, at: s.at, seen: s.seen, this: k === u.key })).sort((a, z) => z.seen - a.seen));
   if (rota === 'me/devices' && post) { if (b.all) await K.derruba(u.id, u.key); else for (const k of await listar(contas, `sess/${u.id}/`)) if (K.sha(k).slice(0, 12) === b.id) await contas().delete(k); await K.evento(ctx, 'sessao', 'desconectou outro aparelho', u); return json({ ok: true }); }
-  if (rota === 'me/delete' && post) { K.precisaSenha(u); await K.apagaConta(ctx, u); return json({ ok: true }, 200, K.cookie('', 0)); }
+  if (rota === 'me/delete' && post) { K.precisaConfirmar(u); await K.apagaConta(ctx, u); return json({ ok: true }, 200, K.cookie('', 0)); }
 
   // ----- administrador do app
   if (p[0] === 'adm') {
-    K.soAdm(u); K.precisaSenha(u);
+    K.soAdm(u); K.precisaConfirmar(u);
     if (rota === 'adm' && !post) return json(await painelAdm());
     if (rota !== 'adm/op' || !post) naoAchei();
     if (b.op === 'cfg.open') { await C.change('cfg', c => ({ ...c, open: b.on === true })); await K.evento(ctx, 'adm', b.on === true ? 'abriu o cadastro para qualquer pessoa' : 'fechou o cadastro, só por convite', u); return json({ ok: true, ...await painelAdm() }); }
@@ -247,7 +258,7 @@ async function handle(req, ctx) {
   if (p[2] === 'backup' && !post) return json({ ...view(d, me, u), exportedAt: new Date().toISOString() });
   if (p[2] === 'verify' && post) { await K.limite('conferir-' + u.id, 20, 60 * MIN); const r = await repair(gid); return json({ ...view(await load(gid), me, u), check: r }); }
   if (p[2] === 'op' && post) {
-    if (!Object.hasOwn(ops, b.op)) bad('Ação desconhecida.'); if (COM_SENHA.has(b.op)) K.precisaSenha(u);
+    if (!Object.hasOwn(ops, b.op)) bad('Ação desconhecida.'); if (COM_SENHA.has(b.op)) K.precisaConfirmar(u);
     await ops[b.op](d, me, b); if (b.op === 'member.leave') return json({ left: true });
     return json(view(await load(gid), me, u));
   }
@@ -255,7 +266,7 @@ async function handle(req, ctx) {
 }
 
 export default async (req, context) => {
-  try { return await handle(req, { req, ip: context?.ip || '' }); }
+  try { return await handle(req, { req, ip: context?.ip || 'x', url: new URL(req.url) }); }
   catch (e) {
     if (e instanceof Err) return json({ error: e.message, code: e.code }, e.status);
     console.error(e); return json({ error: 'O servidor falhou ao salvar. Tente de novo em instantes.' }, 500);

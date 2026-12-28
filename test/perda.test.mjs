@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 // Apaga registros por fora do app e confere se o backup repõe (só no ambiente local).
 import test from 'node:test'; import assert from 'node:assert/strict'; import { ligaBlobs } from '../scripts/blobs-local.mjs'; import fs from 'node:fs';
 const bs = await ligaBlobs(fs.mkdtempSync('/tmp/perda-'));
@@ -8,9 +9,9 @@ test('repõe o que sumiu, na última versão', async () => {
   await new Promise(r => setTimeout(r, 5)); await G.change(`${g}/e/id3`, e => ({ ...e, total: 333 }));
   await live().delete(`${g}/e/id3`); await live().delete(`${g}/e/id1`); assert.equal((await readGroup(g)).entries.length, 3);
   await G.put(g + '/m/ab', { id: 'ab', name: 'A', at: 1, pix: { key: 'segredo' } });
-  await C.put('acc/u1', { id: 'u1', login: 'ana', pw: { h: 'x' } }); await C.put('login/ana', { uid: 'u1' }); await contas().delete('acc/u1'); await contas().delete('login/ana');
+  await C.put('acc/u1', { id: 'u1', email: 'ana@x.com', keys: [{ id: 'k' }] }); const MA = 'mail/' + createHash('sha256').update('ana@x.com').digest('hex'); await C.put(MA, { uid: 'u1' }); await contas().delete('acc/u1'); await contas().delete(MA);
   await C.put('sess/u1/a', { exp: 1 }); await C.put('sess/u1/b', { exp: Date.now() + 1e9 });
-  await daily(); assert.equal((await contas().get('acc/u1', { type: 'json' })).login, 'ana'); assert.equal((await contas().get('login/ana', { type: 'json' })).uid, 'u1'); assert.equal(await contas().get('sess/u1/a'), null); assert.ok(await contas().get('sess/u1/b')); { const k = (await saved().list({ prefix: 'fotos/' })).blobs[0].key; assert.doesNotMatch(await saved().get(k), /segredo/); } assert.equal((await saved().list({ prefix: 'contas/sess' })).blobs.length, 0); const d = await readGroup(g); assert.equal(d.entries.length, 5); assert.equal(d.entries.find(e => e.id === 'id3').total, 333);
+  await daily(); assert.equal((await contas().get('acc/u1', { type: 'json' })).email, 'ana@x.com'); assert.equal((await contas().get(MA, { type: 'json' })).uid, 'u1'); assert.equal(await contas().get('sess/u1/a'), null); assert.ok(await contas().get('sess/u1/b')); { const k = (await saved().list({ prefix: 'fotos/' })).blobs[0].key; assert.doesNotMatch(await saved().get(k), /segredo/); } assert.equal((await saved().list({ prefix: 'contas/sess' })).blobs.length, 0); const d = await readGroup(g); assert.equal(d.entries.length, 5); assert.equal(d.entries.find(e => e.id === 'id3').total, 333);
   assert.equal((await saved().list({ prefix: 'fotos/' })).blobs.length, 1); assert.equal((await repair(g)).restored, 0); assert.equal((await repair('contas')).restored, 0); await bs.stop();
 });
 test('12 gravações no mesmo registro ao mesmo tempo: todas contam', async () => {
