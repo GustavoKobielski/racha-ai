@@ -15,5 +15,19 @@
     X-Frame-Options = "DENY"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "no-referrer"
-    Content-Security-Policy = "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    Content-Security-Policy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    Strict-Transport-Security = "max-age=31536000"
+    Permissions-Policy = "geolocation=(), microphone=(), payment=(), usb=()"
+    Cross-Origin-Opener-Policy = "same-origin"
+    Cross-Origin-Resource-Policy = "same-origin"
     Cache-Control = "public, max-age=0, must-revalidate"
+# A imagem de prévia do WhatsApp precisa abrir de fora
+[[headers]]
+  for = "/capa.png"
+  [headers.values]
+    Cross-Origin-Resource-Policy = "cross-origin"
+# Pré-publicações usam os MESMOS dados do site real, então só a principal é publicada
+[context.deploy-preview]
+  ignore = "exit 0"
+[context.branch-deploy]
+  ignore = "exit 0"

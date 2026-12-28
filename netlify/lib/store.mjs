@@ -1,40 +1,49 @@
 import { getStore } from '@netlify/blobs';
 import { createHash, randomBytes } from 'node:crypto';
 
-export class Err extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+export class Err extends Error { constructor(status, msg, code) { super(msg); this.status = status; this.code = code; } }
+const loja = name => () => getStore({ name, consistency: 'strong' });
 
-// Um registro por coisa: {grupo}/meta, {grupo}/m/{pessoa}, {grupo}/a/{senha}, {grupo}/e/{lançamento}.
-// Duas pessoas lançando ao mesmo tempo escrevem em registros diferentes, então nada se sobrescreve.
-// Toda versão de lançamento, pessoa e grupo também vai para "racha-backup", que o app só acrescenta.
-export const live = () => getStore({ name: 'racha', consistency: 'strong' });
-// fotos de comprovante: gravadas uma vez, nunca alteradas
-export const photos = () => getStore({ name: 'racha-comprovantes', consistency: 'strong' });
-export const saved = () => getStore({ name: 'racha-backup', consistency: 'strong' });
+// Um registro por coisa. Duas pessoas lançando ao mesmo tempo escrevem em registros
+// diferentes, então nada se sobrescreve.
+//   racha:        {grupo}/meta, {grupo}/m/{pessoa}, {grupo}/a/{convite}, {grupo}/e/{lançamento}
+//   racha-contas: cfg, acc/{conta}, login/{login}, sess/{conta}/{hash}, mem/{conta}/{grupo}, reset/{hash}, lim/{hash}, log/{quando}
+export const live = loja('racha');
+export const contas = loja('racha-contas');
+export const photos = loja('racha-comprovantes'); // gravadas uma vez, nunca alteradas
+export const saved = loja('racha-backup');        // só cresce: uma cópia por alteração
 
 const cache = new Map(); // key -> {etag, data}; só evita reler o que não mudou
+const tenta = async (fn, what) => { for (let i = 0; i < 3; i++) try { return await fn(); } catch (e) { if (i === 2) console.error(what, e?.message); else await new Promise(r => setTimeout(r, 100 * (i + 1))); } };
 
-async function backup(key, o) {
-  if (key.split('/')[1] === 'a') { const { ss, f, u, ...keep } = o; o = keep; } // do acesso guarda só o hash da senha e o convite, nunca as sessões
-  const k = `${key}/${String(Date.now()).padStart(14, '0')}-${randomBytes(3).toString('hex')}`;
-  for (let i = 0; i < 3; i++) try { await saved().setJSON(k, o); return; } catch (e) { if (i === 2) console.error('backup falhou', k, e); }
+function cofre(st, prefixo, copia) {
+  const backup = (key, o) => { const c = copia(key, o); return c && tenta(() => saved().setJSON(`${prefixo}${key}/${String(Date.now()).padStart(14, '0')}-${randomBytes(3).toString('hex')}`, c), 'backup falhou ' + key); };
+  const put = async (key, o, cond) => {
+    const { modified, etag } = await st().setJSON(key, o, cond);
+    if (modified === false) return false;
+    if (st === live) { if (etag) cache.set(key, { etag, data: o }); else cache.delete(key); }
+    await backup(key, o); return true;
+  };
+  // Lê, altera e grava só se ninguém mexeu no meio. fn devolve null para não gravar.
+  const change = async (key, fn) => {
+    for (let i = 0; i < 12; i++) {
+      const r = await st().getWithMetadata(key, { type: 'json' });
+      if (r && !r.etag) throw new Error('registro sem versão, gravação recusada: ' + key); // sem isso a trava não existe
+      const next = fn(r?.data ?? null); if (!next) return r?.data ?? null;
+      if (await put(key, next, r ? { onlyIfMatch: r.etag } : { onlyIfNew: true })) return next;
+      await new Promise(f => setTimeout(f, 30 + Math.random() * 100 * (i + 1)));
+    }
+    throw new Err(503, 'Muita gente salvando ao mesmo tempo. Tente de novo.');
+  };
+  const get = key => st().get(key, { type: 'json' });
+  return { put, change, get };
 }
-export async function put(key, o, cond) {
-  const { modified, etag } = await live().setJSON(key, o, cond);
-  if (modified === false) return false;
-  if (etag) cache.set(key, { etag, data: o }); else cache.delete(key); // quem salvou vê na hora
-  await backup(key, o); return true;
-}
-// Lê, altera e grava só se ninguém mexeu no meio. fn devolve null para não gravar.
-export async function change(key, fn) {
-  for (let i = 0; i < 10; i++) {
-    const r = await live().getWithMetadata(key, { type: 'json' });
-    const next = fn(r?.data ?? null);
-    if (!next) return;
-    if (await put(key, next, r ? { onlyIfMatch: r.etag } : { onlyIfNew: true })) return;
-    await new Promise(f => setTimeout(f, 30 + Math.random() * 100 * (i + 1)));
-  }
-  throw new Err(503, 'Muita gente salvando ao mesmo tempo. Tente de novo.');
-}
+// Convites não vão para o backup. Do acesso vai só o hash da senha, nunca sessão nem link.
+export const G = cofre(live, '', (k, o) => k.split('/')[1] === 'a' ? null : o);
+export const C = cofre(contas, 'contas/', (k, o) => /^(acc|mem|cfg)/.test(k) ? o : null);
+
+export async function listar(st, prefix) { return (await st().list({ prefix })).blobs.map(b => b.key); }
+export async function lerTodos(st, keys) { const out = []; for (let i = 0; i < keys.length; i += 40) out.push(...await Promise.all(keys.slice(i, i + 40).map(async k => [k, await st().get(k, { type: 'json' })]))); return out.filter(([, v]) => v); }
 
 export async function readGroup(gid) {
   const { blobs } = await live().list({ prefix: gid + '/' });
@@ -47,34 +56,30 @@ export async function readGroup(gid) {
     let r; // está na lista, então existe: insiste em vez de mostrar uma conta incompleta
     for (let i = 0; i < 4 && !r; i++) { if (i) await new Promise(f => setTimeout(f, 80 * i)); r = await live().getWithMetadata(key, { type: 'json' }); }
     if (!r) throw new Error('registro ilegível ' + key);
-    if (r) cache.set(key, { etag: r.etag, data: r.data });
-    return [key, r?.data];
+    cache.set(key, { etag: r.etag, data: r.data });
+    return [key, r.data];
   };
   const all = [];
   for (let i = 0; i < blobs.length; i += 40) all.push(...await Promise.all(blobs.slice(i, i + 40).map(read)));
   if (cache.size > 5000) cache.clear();
-  const d = { meta: null, members: [], entries: [], auth: {} };
+  const d = { meta: null, members: [], entries: [], inv: {} };
   for (const [key, o] of all) {
-    if (!o) continue; const [, t, id] = key.split('/');
-    if (t === 'meta') d.meta = o; else if (t === 'm') d.members.push(o); else if (t === 'e') d.entries.push(o); else if (t === 'a') d.auth[id] = o;
+    const [, t, id] = key.split('/');
+    if (t === 'meta') d.meta = o; else if (t === 'm') d.members.push(o); else if (t === 'e') d.entries.push(o); else if (t === 'a') d.inv[id] = o;
   }
-  if (!d.meta) return null;
   d.members.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1)); d.entries.sort((a, b) => a.at - b.at);
-  const h = createHash('sha1'); // conteúdo visível, não senhas nem sessões
-  h.update(JSON.stringify([d.meta, d.members, d.entries, Object.keys(d.auth).filter(k => d.auth[k].h).sort()]));
-  d.v = h.digest('hex').slice(0, 16);
+  d.v = createHash('sha1').update(JSON.stringify([d.meta, d.members, d.entries, d.inv])).digest('hex').slice(0, 16);
   return d;
 }
 
 // Compara o que está no ar com o backup e repõe o que faltar.
 export async function repair(gid) {
-  const [a, b] = await Promise.all([live().list({ prefix: gid + '/' }), saved().list({ prefix: gid + '/' })]);
-  const have = new Set(a.blobs.map(x => x.key)), last = new Map();
-  for (const { key } of b.blobs) { const i = key.lastIndexOf('/'), base = key.slice(0, i); if (!(last.get(base) >= key)) last.set(base, key); }
-  const restored = [];
-  for (const [base, key] of last) if (!have.has(base)) {
-    const o = await saved().get(key, { type: 'json' });
-    if (o && (await live().setJSON(base, o, { onlyIfNew: true })).modified !== false) restored.push(base);
-  }
-  return { entries: [...last.keys()].filter(k => k.includes('/e/')).length, versions: b.blobs.length, restored: restored.length };
+  const conta = gid === 'contas', st = conta ? contas : live, pre = gid + '/';
+  const have = new Set(await listar(st, conta ? '' : pre)), cop = await listar(saved, pre), last = new Map();
+  for (const key of cop) { const b = key.slice(0, key.lastIndexOf('/')); if (!(last.get(b) >= key)) last.set(b, key); }
+  let restored = 0;
+  for (const [b, key] of last) { const k = conta ? b.slice(pre.length) : b; if (!have.has(k)) { const o = await saved().get(key, { type: 'json' }); if (o && (await st().setJSON(k, o, { onlyIfNew: true })).modified !== false) restored++; } }
+  if (conta) for (const [, a] of await lerTodos(contas, await listar(contas, 'acc/'))) if (a.login && !a.deleted) { const r = await contas().setJSON('login/' + a.login, { uid: a.id }, { onlyIfNew: true }); if (r.modified) restored++; }
+  return { entries: [...last.keys()].filter(k => k.includes('/e/')).length, versions: cop.length, restored };
 }
+export async function apagaCopias(prefix) { for (const k of await listar(saved, prefix)) await tenta(() => saved().delete(k), 'apagar cópia'); }

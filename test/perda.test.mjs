@@ -1,13 +1,19 @@
 // Apaga registros por fora do app e confere se o backup repõe (só no ambiente local).
-import test from 'node:test'; import assert from 'node:assert/strict'; import { BlobsServer } from '@netlify/blobs/server'; import fs from 'node:fs';
-const dir = fs.mkdtempSync('/tmp/perda-'), bs = new BlobsServer({ directory: dir, token: 'x' }), { port } = await bs.start(), u = 'http://localhost:' + port;
-process.env.NETLIFY_BLOBS_CONTEXT = Buffer.from(JSON.stringify({ edgeURL: u, uncachedEdgeURL: u, token: 'x', siteID: 's' })).toString('base64');
-const { live, saved, put, change, readGroup, repair } = await import('../netlify/lib/store.mjs'); const daily = (await import('../netlify/functions/backup-diario.mjs')).default;
+import test from 'node:test'; import assert from 'node:assert/strict'; import { ligaBlobs } from '../scripts/blobs-local.mjs'; import fs from 'node:fs';
+const bs = await ligaBlobs(fs.mkdtempSync('/tmp/perda-'));
+const { live, saved, contas, G, C, readGroup, repair } = await import('../netlify/lib/store.mjs'); const daily = (await import('../netlify/functions/backup-diario.mjs')).default;
 test('repõe o que sumiu, na última versão', async () => {
-  const g = 'abcdefghabcdefgh'; await put(g + '/meta', { id: g, name: 'x' });
-  for (let i = 0; i < 5; i++) await put(`${g}/e/id${i}`, { id: 'id' + i, kind: 'exp', total: i, at: i });
-  await new Promise(r => setTimeout(r, 5)); await change(`${g}/e/id3`, e => ({ ...e, total: 333 }));
+  const g = 'abcdefghabcdefgh'; await G.put(g + '/meta', { id: g, name: 'x' });
+  for (let i = 0; i < 5; i++) await G.put(`${g}/e/id${i}`, { id: 'id' + i, kind: 'exp', total: i, at: i });
+  await new Promise(r => setTimeout(r, 5)); await G.change(`${g}/e/id3`, e => ({ ...e, total: 333 }));
   await live().delete(`${g}/e/id3`); await live().delete(`${g}/e/id1`); assert.equal((await readGroup(g)).entries.length, 3);
-  await daily(); const d = await readGroup(g); assert.equal(d.entries.length, 5); assert.equal(d.entries.find(e => e.id === 'id3').total, 333);
-  assert.equal((await saved().list({ prefix: 'fotos/' })).blobs.length, 1); assert.equal((await repair(g)).restored, 0); await bs.stop();
+  await G.put(g + '/m/ab', { id: 'ab', name: 'A', at: 1, pix: { key: 'segredo' } });
+  await C.put('acc/u1', { id: 'u1', login: 'ana', pw: { h: 'x' } }); await C.put('login/ana', { uid: 'u1' }); await contas().delete('acc/u1'); await contas().delete('login/ana');
+  await C.put('sess/u1/a', { exp: 1 }); await C.put('sess/u1/b', { exp: Date.now() + 1e9 });
+  await daily(); assert.equal((await contas().get('acc/u1', { type: 'json' })).login, 'ana'); assert.equal((await contas().get('login/ana', { type: 'json' })).uid, 'u1'); assert.equal(await contas().get('sess/u1/a'), null); assert.ok(await contas().get('sess/u1/b')); { const k = (await saved().list({ prefix: 'fotos/' })).blobs[0].key; assert.doesNotMatch(await saved().get(k), /segredo/); } assert.equal((await saved().list({ prefix: 'contas/sess' })).blobs.length, 0); const d = await readGroup(g); assert.equal(d.entries.length, 5); assert.equal(d.entries.find(e => e.id === 'id3').total, 333);
+  assert.equal((await saved().list({ prefix: 'fotos/' })).blobs.length, 1); assert.equal((await repair(g)).restored, 0); assert.equal((await repair('contas')).restored, 0); await bs.stop();
+});
+test('12 gravações no mesmo registro ao mesmo tempo: todas contam', async () => {
+  const bs = await ligaBlobs(fs.mkdtempSync('/tmp/perda-')); await G.put('x/e/n', { n: 0 }); let ok = 0;
+  await Promise.all(Array.from({ length: 12 }, () => G.change('x/e/n', o => ({ n: o.n + 1 })).then(() => ok++))); assert.equal((await G.get('x/e/n')).n, ok); assert.equal(ok, 12); await bs.stop();
 });

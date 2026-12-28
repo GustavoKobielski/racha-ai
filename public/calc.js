@@ -70,8 +70,9 @@ export function balances(ids, entries) {
   for (const e of entries) {
     if (e.del) continue;
     if (e.kind === 'exp') {
-      for (const [id, v] of Object.entries(paidBy(e))) m[id].paid += v;
-      for (const [id, v] of Object.entries(e.shares)) m[id].used += v;
+      const k = e.back ? -1 : 1; // devolução: dinheiro que voltou, conta ao contrário
+      for (const [id, v] of Object.entries(paidBy(e))) m[id].paid += k * v;
+      for (const [id, v] of Object.entries(e.shares)) m[id].used += k * v;
     } else { m[e.from].sent += e.total; m[e.to].got += e.total; }
   }
   for (const x of Object.values(m)) x.bal = x.paid - x.used + x.sent - x.got;

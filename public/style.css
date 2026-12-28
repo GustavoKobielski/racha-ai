@@ -114,3 +114,11 @@ select{background-image:linear-gradient(45deg,#0000 50%,currentColor 50%),linear
 .porta{min-height:100dvh;display:grid;align-content:center;gap:22px;text-align:center;border-radius:0!important}.porta>h1{flex:none}
 .some{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}.foto{width:100%;border-radius:14px;display:block;background:var(--soft)}.mini{width:64px;height:64px;object-fit:cover;border-radius:12px;flex:none}h2.tit{margin-bottom:14px}label.btn{cursor:pointer}
 #toast button{white-space:nowrap}
+.seg.tres{grid-template-columns:repeat(3,1fr)}.seg.dois{grid-template-columns:repeat(2,1fr)}
+.cart{padding:34px 20px 24px}.mesa .cart{padding-top:46px}.porta-f{display:grid;gap:12px;width:100%;max-width:320px;margin-top:8px;text-align:left}.porta-f input{background:#fff;color:#1a1a1a;border-color:#1a1a1a}.porta-f .btn{margin-top:4px}
+.porta .tampo small,.campo small{font-weight:400;font-size:15px;line-height:1.3;color:inherit;opacity:.82}.campo small{color:var(--mut);opacity:1}.porta .campo small{color:#1a1a1a;opacity:.85}
+.dica,.erro{font-size:15px;font-weight:600;color:var(--menos);line-height:1.3}.dica:empty,.erro:empty{display:none}.porta .dica,.porta .erro{color:#8f1505}
+.porta-f .dica{margin-top:-6px}.sublin{text-decoration:underline;min-height:44px;font-weight:600}
+.col{display:grid;gap:10px}.liso{color:inherit;text-decoration:none}.contas>li.n{font-weight:500;font-size:17px}.obs{background:var(--soft);border-radius:14px;padding:12px 14px}
+.numeros{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:0;text-align:center;background:var(--mesa);color:var(--preto);border-radius:24px;padding:18px 10px;box-shadow:inset 0 0 0 6px var(--mesa),inset 0 0 0 8px var(--mesa2)}.numeros dt{font-size:15px}.numeros dd{margin:0;font-size:34px;font-weight:750;line-height:1.1}.numeros div{display:flex;flex-direction:column}
+dialog{border:0;border-radius:24px;padding:22px;width:min(420px,calc(100vw - 32px));background:var(--bg);color:var(--ink)}dialog::backdrop{background:#0009}dialog form{display:grid;gap:14px}.btn.per{background:light-dark(#c22a17,#d8402b);color:#fff}

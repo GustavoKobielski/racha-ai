@@ -1,0 +1,15 @@
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { problema, problemaSenha, problemaLogin, loginDe, duvidoso, REGRA } from '../public/texto.js';
+const bons = { conta: ['Rodrigo Zielinski', 'Renato Marchetti', 'João Fontana', 'Thiago Francheschi', 'Ana Lima', 'Bia Sá', 'Leo Wojciechowski', 'Magda Schwartz', 'Lívia Czarnobay', 'Edson Vlk Hofmann', 'Lúcia Xavier', 'Hugo Hjelmström', 'Otto Schmidt', 'Yuri Dvorak', 'Kaká Zanchetta', 'Raíssa Pfeiffer', 'Henrique de Biagi', 'Jhonny Wagner', 'Bruno Szczepanski'],
+  sobre: ['Amigo do Renan', 'primo da Ana', 'quarto 2', 'trabalho no TI', 'namorada do Edu', 'república'], membro: ['Vitória', 'Rodriguinho', 'Magrão', 'Zequinha', 'Fê', 'Jô', 'Edu', 'Duda', 'Bibi', 'Dudu', 'Kiko', 'Léo', 'Zé', 'João P.', "D'Ávila", 'Edu (TI)'],
+  gasto: ['Gelo', 'Uber', 'Gás', 'Pão', 'Gin', 'Mercado da chegada', '2 fardos de cerveja', 'Aluguel do apto 302', 'iFood', 'Açaí', 'Picanha + carvão', 'McDonald\'s', 'Sex on the beach', 'Postos Shell', 'Água', 'Estacionamento', 'BK', 'Coca', 'Ingresso Green Valley', 'Objetos perdidos', 'Advogado', 'Técnico do ar', 'Churrasco', 'Excelente jantar', 'Whisky', 'Vodka', 'Kart', 'Subway', 'Farmácia', 'Pix do Edu', 'Luau', 'Ovo'], grupo: ['Find ano', 'Reserva BC', 'Praia', 'Churras do TI', 'República'] };
+const ruins = { conta: ['aaaa', 'eusi', '1234', 'asdf ghjk', 'aaaa bbbb', 'Ana', 'João', 'qwer tyui', 'kkkk kkkk', 'jkjk dfdf', '....', 'a b', 'sdkfj wlekr', 'xcvb nmmm', '👍👍👍👍', 'abcd efgh'], sobre: ['aaa', '12345', 'asdfgh', 'hahahaha', 'sdfsdf', 'lkjlkj', 'qweqwe', '-----', 'jjjjj', 'zxczxc', 'dfgdfg', 'wqeqwe'],
+  gasto: ['a', 'aa', 'aaaa', '123', '9999', 'asdf', 'sdfg', 'kkkkk', 'fghj', 'hjkl', 'dfgh', 'asdasd', 'blz blz blz', '...', 'xxxx', 'wer', 'qwe', 'fdsa', 'jkl', 'bcdf', 'vbnm', 'ghgh'], membro: ['<img src=x>', 'Ana{}', '1', '22', 'aaaa', 'a', 'asdf', 'kkkk'], grupo: ['aaaa', '1234', 'asdfg', 'zz'] };
+test('aceita nome e descrição de verdade', () => { const e = []; for (const k in bons) for (const s of bons[k]) { const p = problema(s, REGRA[k]); if (p) e.push(`${k}: ${s} -> ${p}`); } assert.deepEqual(e, []); });
+test('barra teclado batido, repetição e só número', () => { const e = []; for (const k in ruins) for (const s of ruins[k]) if (!problema(s, REGRA[k])) e.push(`${k}: ${s}`); assert.deepEqual(e, []); });
+test('palavra curta desconhecida pede confirmação', () => { assert.ok(duvidoso('eusi')); assert.ok(!duvidoso('Gelo')); assert.ok(!duvidoso('Uber ida')); });
+test('senhas e login', () => {
+  for (const s of ['1234567', '12345678', 'aaaaaaaa', 'abababab', 'qwertyuiop', 'rodrigo99', 'Senha123']) assert.ok(problemaSenha(s, { login: 'rodrigo', nome: 'Rodrigo Zielinski' }), s);
+  for (const s of ['praia sol cerveja', 'Tr4v3ss3iro!', 'marreco-azul-7']) assert.equal(problemaSenha(s, { login: 'rodrigo', nome: 'Rodrigo Zielinski' }), null, s);
+  assert.equal(loginDe('João da Silva'), 'joao.silva'); for (const l of ['ab', '1abc', 'a..b', 'Ana', 'a b c', 'x'.repeat(21), 'abc.']) assert.ok(problemaLogin(l), l); assert.equal(problemaLogin('joao.silva'), null);
+});
