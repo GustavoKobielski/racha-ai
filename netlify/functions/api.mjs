@@ -1,4 +1,4 @@
-import { Err, live, saved, contas, photos, G, C, listar, lerTodos, readGroup, repair } from '../lib/store.mjs';
+import { Err, live, contas, photos, guardaFoto, leFoto, G, C, listar, lerTodos, readGroup, repair } from '../lib/store.mjs';
 import * as K from '../lib/contas.mjs';
 import { computeShares, checkPayers, paidBy, balances, brl } from '../../public/calc.js';
 
@@ -38,10 +38,11 @@ function cleanSplit(d, s) {
     return { mode: 'items', items: s.items.map(i => ({ name: String(i?.name || '').trim().slice(0, 40), cents: cents(i?.cents), who: ids(i?.who) })) };
   bad('Divisão inválida.');
 }
-const podeEditar = (d, me, e) => [d.meta.admin, e.by, e.from, e.to, ...(e.kind === 'exp' ? Object.keys(paidBy(e)) : [])].includes(me);
+// Só quem lançou muda. Se essa pessoa não tem mais conta no grupo, quem administra assume, para nada ficar preso.
+const semDono = (d, id) => !d.members.find(m => m.id === id && m.uid && !m.gone), podeEditar = (d, me, e) => e.by === me || (d.meta.admin === me && semDono(d, e.by));
 const rotulo = (d, e) => e.kind === 'exp' ? `${e.back ? 'devolução ' : ''}${e.desc} (${brl(e.total)})` : `pagamento de ${nome(d, e.from)} para ${nome(d, e.to)} (${brl(e.total)})`;
 const soAdmG = (d, me) => { if (d.meta.admin !== me) throw new Err(403, `Só ${nome(d, d.meta.admin)}, que administra o grupo, pode fazer isso.`); };
-const semDireito = (d, q) => { throw new Err(403, `Só quem lançou, quem pagou ou ${nome(d, d.meta.admin)} pode ${q}.`); };
+const semDireito = (d, q, e) => { throw new Err(403, `Só ${nome(d, e.by)}, que lançou, pode ${q}. Se tiver algo errado, avise em Conversa.`); };
 const ekey = (d, id) => `${d.meta.id}/e/${uid(id)}`, mkey = (d, id) => `${d.meta.id}/m/${id}`, sumiu = () => bad('Esse lançamento não existe mais.');
 const aberto = d => { if (d.meta.closed) bad('Esse grupo foi encerrado. Dá para registrar pagamentos, mas não mudar gastos.'); };
 
@@ -58,7 +59,7 @@ async function upsert(d, me, o, fresh) {
     if (!e) sumiu();
     if (e.del) bad('Esse lançamento foi apagado por alguém. Restaure na lixeira antes de editar.');
     if (e.kind !== fresh.kind) bad('Lançamento inválido.');
-    if (!podeEditar(d, me, e)) semDireito(d, 'editar');
+    if (!podeEditar(d, me, e)) semDireito(d, 'editar', e);
     if (e.rev !== o.baseRev) throw new Err(409, 'Alguém mudou esse lançamento enquanto você editava. Confira a versão atual e tente de novo.');
     const old = e.total; Object.assign(e, fresh, { rev: e.rev + 1, edited: Date.now(), editedBy: me });
     return nota(e, me, `editou ${rotulo(d, e)}${old !== e.total ? `, antes era ${brl(old)}` : ''}`);
@@ -83,11 +84,11 @@ const ops = {
     return upsert(d, me, o, { kind: 'pay', from: o.from, to: o.to, total: cents(o.total), date: data(o.date) });
   },
   'entry.delete': (d, me, o) => G.change(ekey(d, o.id), e => {
-    if (!e) sumiu(); if (e.del) return null; if (e.kind === 'exp') aberto(d); if (!podeEditar(d, me, e)) semDireito(d, 'apagar');
+    if (!e) sumiu(); if (e.del) return null; if (e.kind === 'exp') aberto(d); if (!podeEditar(d, me, e)) semDireito(d, 'apagar', e);
     Object.assign(e, { del: Date.now(), delBy: me, rev: e.rev + 1 }); return nota(e, me, `apagou ${rotulo(d, e)}`);
   }),
   'entry.restore': (d, me, o) => G.change(ekey(d, o.id), e => {
-    if (!e) sumiu(); if (!e.del) return null; if (e.kind === 'exp') aberto(d); if (!podeEditar(d, me, e) && e.delBy !== me) semDireito(d, 'restaurar');
+    if (!e) sumiu(); if (!e.del) return null; if (e.kind === 'exp') aberto(d); if (!podeEditar(d, me, e)) semDireito(d, 'restaurar', e);
     delete e.del; delete e.delBy; e.rev++; return nota(e, me, `restaurou ${rotulo(d, e)}`);
   }),
   // Conversa em cada lançamento. "Tem erro" acende um aviso para todos até alguém resolver.
@@ -95,7 +96,7 @@ const ops = {
     if (!e) sumiu(); const txt = String(o.text || '').replace(/\s+/g, ' ').trim(); if (!txt) bad('Escreva o comentário.'); if ([...txt].length > 200) bad('O comentário está longo demais (até 200 letras).');
     e.com = [...(e.com || []), { by: me, t: Date.now(), txt, ...(o.flag === true && { flag: true }) }].slice(-100); if (o.flag === true) { e.flag = { by: me, t: Date.now() }; nota(e, me, `avisou que tem erro em ${rotulo(d, e)}`); } return e;
   }),
-  'entry.solve': (d, me, o) => G.change(ekey(d, o.id), e => { if (!e) sumiu(); if (!e.flag) return null; if (e.flag.by !== me && !podeEditar(d, me, e)) semDireito(d, 'marcar como resolvido'); delete e.flag; return nota(e, me, `marcou como resolvido: ${rotulo(d, e)}`); }),
+  'entry.solve': (d, me, o) => G.change(ekey(d, o.id), e => { if (!e) sumiu(); if (!e.flag) return null; if (e.flag.by !== me && !podeEditar(d, me, e)) semDireito(d, 'marcar como resolvido', e); delete e.flag; return nota(e, me, `marcou como resolvido: ${rotulo(d, e)}`); }),
   async 'member.add'(d, me, o) {
     const n = livre(d, o.name); if (d.members.length >= 60) bad('O limite é de 60 pessoas por grupo.');
     const m = { id: rid(6), name: n, color: d.members.length % CORES, pix: null, uid: null, at: Date.now() };
@@ -247,10 +248,10 @@ async function handle(req, ctx) {
   const d = await load(gid), me = ativos(d).find(m => m.uid === u.id)?.id; if (!me) naoAchei();
   if (p[2] === 'photo') {
     const key = `${gid}/${uid(p[3])}`;
-    if (!post) { const x = await photos().get(key, { type: 'arrayBuffer' }); if (!x) naoAchei(); return new Response(x, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } }); }
+    if (!post) { const x = await leFoto(key); if (!x) naoAchei(); return new Response(x, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } }); }
     await K.limite('foto-' + u.id, 80, DIA, 'Você já mandou muitas fotos hoje.');
     const x = await req.arrayBuffer(), h = new Uint8Array(x, 0, Math.min(3, x.byteLength)); if (x.byteLength > 2_000_000) bad('A foto ficou grande demais.'); if (h[0] !== 0xff || h[1] !== 0xd8 || h[2] !== 0xff) bad('Envie uma foto.');
-    await photos().set(key, x, { onlyIfNew: true }); return json({ ok: true });
+    await guardaFoto(key, x); return json({ ok: true });
   }
   if (p[2] === 'backup' && !post) return json({ ...view(d, me, u), exportedAt: new Date().toISOString() });
   if (p[2] === 'verify' && post) { await K.limite('conferir-' + u.id, 20, 60 * MIN); const r = await repair(gid); return json({ ...view(await load(gid), me, u), check: r }); }

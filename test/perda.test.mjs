@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 // Apaga registros por fora do app e confere se o backup repõe (só no ambiente local).
 import test from 'node:test'; import assert from 'node:assert/strict'; import { ligaBlobs } from '../scripts/blobs-local.mjs'; import fs from 'node:fs';
 const bs = await ligaBlobs(fs.mkdtempSync('/tmp/perda-'));
-const { live, saved, contas, G, C, readGroup, repair } = await import('../netlify/lib/store.mjs'); const daily = (await import('../netlify/functions/backup-diario.mjs')).default;
+const { live, saved, contas, photos, guardaFoto, leFoto, G, C, readGroup, repair } = await import('../netlify/lib/store.mjs'); const daily = (await import('../netlify/functions/backup-diario.mjs')).default;
 test('repõe o que sumiu, na última versão', async () => {
   const g = 'abcdefghabcdefgh'; await G.put(g + '/meta', { id: g, name: 'x' });
   for (let i = 0; i < 5; i++) await G.put(`${g}/e/id${i}`, { id: 'id' + i, kind: 'exp', total: i, at: i });
@@ -17,4 +17,7 @@ test('repõe o que sumiu, na última versão', async () => {
 test('12 gravações no mesmo registro ao mesmo tempo: todas contam', async () => {
   const bs = await ligaBlobs(fs.mkdtempSync('/tmp/perda-')); await G.put('x/e/n', { n: 0 }); let ok = 0;
   await Promise.all(Array.from({ length: 12 }, () => G.change('x/e/n', o => ({ n: o.n + 1 })).then(() => ok++))); assert.equal((await G.get('x/e/n')).n, ok); assert.equal(ok, 12); await bs.stop();
+});
+test('foto que sumiu volta da cópia', async () => {
+  const bs = await ligaBlobs(fs.mkdtempSync('/tmp/perda-')); const b = new Uint8Array([255, 216, 255, 9]).buffer; await guardaFoto('g/f1', b); await photos().delete('g/f1'); assert.equal((await leFoto('g/f1')).byteLength, 4); assert.ok(await photos().getMetadata('g/f1')); assert.equal(await leFoto('g/nada'), null); await bs.stop();
 });

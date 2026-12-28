@@ -82,4 +82,7 @@ export async function repair(gid) {
   if (conta) for (const [, a] of await lerTodos(contas, await listar(contas, 'acc/'))) if (a.email && !a.deleted) { const r = await contas().setJSON('mail/' + createHash('sha256').update(a.email).digest('hex'), { uid: a.id }, { onlyIfNew: true }); if (r.modified) restored++; }
   return { entries: [...last.keys()].filter(k => k.includes('/e/')).length, versions: cop.length, restored };
 }
+// Foto com segunda cópia. Se a principal sumir, a leitura repõe sozinha.
+export async function guardaFoto(key, b) { await photos().set(key, b, { onlyIfNew: true }); await tenta(() => saved().set('comprovantes/' + key, b, { onlyIfNew: true }), 'cópia da foto falhou ' + key); }
+export async function leFoto(key) { let b = await photos().get(key, { type: 'arrayBuffer' }); if (!b && (b = await saved().get('comprovantes/' + key, { type: 'arrayBuffer' }))) await photos().set(key, b, { onlyIfNew: true }); return b; }
 export async function apagaCopias(prefix) { for (const k of await listar(saved, prefix)) await tenta(() => saved().delete(k), 'apagar cópia'); }
