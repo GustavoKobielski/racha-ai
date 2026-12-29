@@ -155,3 +155,4 @@ textarea{width:100%;font:inherit;font-weight:500;color:inherit;border:1.5px soli
 /* resposta ao toque, e o "Abrindo" só aparece se demorar */
 .btn:active,.item:active,.redondo:active,.links a:active,nav a:active{opacity:.7}
 @media(prefers-reduced-motion:no-preference){.espera{animation:surge .2s .45s both}@keyframes surge{from{opacity:0}}}
+#toast button{flex:none;padding-right:4px}#toast div{box-sizing:border-box;max-width:calc(100vw - 32px);padding-right:18px}
