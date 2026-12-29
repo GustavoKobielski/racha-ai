@@ -79,6 +79,30 @@ export function balances(ids, entries) {
   return m;
 }
 
+// Quem deve para quem em um lançamento: [{from, to, total}]
+export function dividas(e) {
+  if (e.del) return [];
+  if (e.kind === 'pay') return [{ from: e.to, to: e.from, total: e.total }]; // pagar abate a dívida
+  const n = { ...paidBy(e) }; for (const [i, v] of Object.entries(e.shares)) n[i] = (n[i] || 0) - v;
+  const l = Object.entries(n), cred = l.filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]), deb = l.filter(x => x[1] < 0).map(([i, v]) => [i, -v]).sort((a, b) => b[1] - a[1]), out = [];
+  for (let i = 0, j = 0; i < deb.length && j < cred.length;) {
+    const v = Math.min(deb[i][1], cred[j][1]), [a, b] = [deb[i][0], cred[j][0]];
+    out.push(e.back ? { from: b, to: a, total: v } : { from: a, to: b, total: v });
+    if (!(deb[i][1] -= v)) i++;
+    if (!(cred[j][1] -= v)) j++;
+  }
+  return out;
+}
+// Quanto `b` deve para `a` só por este lançamento. Negativo: `a` é quem deve.
+export const entreDois = (e, a, b) => sum(dividas(e).map(d => d.from === b && d.to === a ? d.total : d.from === a && d.to === b ? -d.total : 0));
+// Conta direta: cada um acerta com quem pagou para ele, já descontando o que vai e volta entre os dois.
+// Somando os acertos de uma pessoa dá sempre o saldo dela.
+export function acertos(entries) {
+  const m = new Map();
+  for (const e of entries) for (const d of dividas(e)) { const k = d.from < d.to, c = k ? d.from + ' ' + d.to : d.to + ' ' + d.from; m.set(c, (m.get(c) || 0) + (k ? d.total : -d.total)); }
+  return [...m].filter(([, v]) => v).map(([c, v]) => { const [a, b] = c.split(' '); return v > 0 ? { from: a, to: b, total: v } : { from: b, to: a, total: -v }; }).sort((a, b) => b.total - a.total);
+}
+
 // Menor número de transferências que zera todo mundo.
 // Até 14 pessoas procura a melhor divisão em subgrupos que se zeram sozinhos.
 export function settle(bal) {

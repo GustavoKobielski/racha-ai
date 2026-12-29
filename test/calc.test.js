@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { allocate, computeShares, balances, settle, pixCode, normalizePix } from '../public/calc.js';
+import { allocate, computeShares, balances, settle, acertos, entreDois, pixCode, normalizePix } from '../public/calc.js';
 const S = o => Object.values(o).reduce((a, b) => a + b, 0), R = n => Math.floor(Math.random() * n);
 test('100 por 3', () => { const a = allocate(10000, [1, 1, 1]); assert.equal(S(a), 10000); assert.deepEqual([...a].sort(), [3333, 3333, 3334]); });
 test('partes', () => assert.deepEqual(computeShares(9000, { mode: 'parts', parts: { a: 2, b: 1 } }).shares, { a: 6000, b: 3000 }));
@@ -24,6 +24,8 @@ test('20 mil cenários aleatórios fecham em zero', () => {
     es.push({ kind: 'pay', from: 'a', to: 'b', total: R(9999) });
     const b = balances(ids, es), bal = Object.fromEntries(ids.map(i => [i, b[i].bal]));
     assert.equal(S(bal), 0);
+    const ac = acertos(es), dir = Object.fromEntries(ids.map(i => [i, 0])); for (const x of ac) { assert.ok(x.total > 0); dir[x.to] += x.total; dir[x.from] -= x.total; assert.equal(S(es.map(e => entreDois(e, x.to, x.from))), x.total); }
+    assert.deepEqual(dir, bal, 'acertos diretos somam o saldo de cada um');
     const t = settle(bal); assert.ok(t.length <= 6);
     for (const x of t) { assert.ok(x.total > 0); bal[x.from] += x.total; bal[x.to] -= x.total; }
     assert.ok(Object.values(bal).every(v => v === 0));
@@ -45,4 +47,11 @@ test('pix: CRC do exemplo do Banco Central', () => {
 test('chaves pix', () => {
   assert.equal(normalizePix('tel', '(47) 99999-8888'), '+5547999998888'); assert.equal(normalizePix('cpf', '529.982.247-25'), '52998224725');
   assert.equal(normalizePix('cpf', '529.982.247-24'), null); assert.equal(normalizePix('email', 'A@b.co'), 'a@b.co');
+});
+test('quem pagou para os outros continua devendo para quem pagou para ele', () => {
+  const eq = (payer, total, who) => ({ kind: 'exp', payer, total, shares: computeShares(total, { mode: 'equal', who }).shares }), T = ['eu', 'vitin', 'gst', 'cab', 'joao', 'fran', 'm'];
+  const es = [eq('eu', 1770, ['vitin', 'cab']), eq('eu', 2500, ['cab']), eq('eu', 22000, T), eq('eu', 2700, ['joao', 'fran']), eq('vitin', 3000, T.filter(i => i !== 'm')), eq('vitin', 2400, ['vitin', 'gst', 'cab'])];
+  assert.ok(balances(T, es).vitin.bal > 0, 'com o grupo ele está positivo'); const x = acertos(es).find(t => t.from === 'vitin' && t.to === 'eu'); assert.ok(Math.abs(x.total - 3528) <= 1);
+  assert.equal(acertos([...es, { kind: 'pay', from: 'vitin', to: 'eu', total: x.total }]).some(t => t.from === 'vitin' && t.to === 'eu'), false);
+  assert.deepEqual(acertos([{ ...eq('eu', 1000, ['eu', 'vitin']), back: true }]), [{ from: 'eu', to: 'vitin', total: 500 }]);
 });

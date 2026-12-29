@@ -129,3 +129,5 @@ input[type=email]{-webkit-appearance:none;appearance:none}#ajuda{display:grid;ga
 .cts button{padding-left:10px;min-height:44px}.conversa{display:grid;gap:8px;margin-bottom:14px}.conversa li{background:var(--soft);border-radius:16px 16px 16px 4px;padding:10px 14px;justify-self:start;max-width:88%;overflow-wrap:anywhere}.conversa .eu{justify-self:end;border-radius:16px 16px 4px 16px;background:light-dark(#fff0bf,#4a3900)}
 .codigo{font-size:21px;font-weight:700;background:var(--soft);border-radius:14px;padding:14px;text-align:center;letter-spacing:.02em;overflow-wrap:anywhere;margin-bottom:10px}
 .pq{gap:12px}.quem.gr button{min-height:48px;font-size:17px;padding:6px 16px 6px 8px;border-radius:24px}.quem.gr .td{padding-left:14px}.quem.gr [aria-pressed=false] .av{filter:none;opacity:1}.quem.gr [aria-pressed=true]{background:var(--mesa);color:var(--preto);box-shadow:inset 0 0 0 2px var(--preto)}
+.lado .rot{display:block;font-size:13px;opacity:.85}
+.acerto details summary{cursor:pointer}.acerto .itens .num{font-size:17px}.contas.itens>li:last-child{font-weight:500;font-size:17px}

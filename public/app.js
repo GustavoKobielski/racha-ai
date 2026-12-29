@@ -1,4 +1,4 @@
-import { brl, computeShares, checkPayers, paidBy, balances, settle, pixCode } from './calc.js';
+import { brl, computeShares, checkPayers, paidBy, balances, acertos, entreDois, pixCode } from './calc.js';
 import { app, $, esc, store, hora, Net, api, toast, confirma, copiar, mandar, barra, formularios, cliques, estaOcupado, quando } from './base.js';
 import { casa, formEntrar, formCriar, fazLogin, lerCriar, lembra, AJUDA } from './conta.js';
 import { entende } from './rapido.js';
@@ -41,7 +41,9 @@ function entries() {
   return l;
 }
 const vivos = () => entries().filter(e => !e.del);
-const conta = () => { const b = balances(S.members.map(m => m.id), entries()); return { b, t: settle(Object.fromEntries(Object.entries(b).map(([k, v]) => [k, v.bal]))) }; };
+const conta = () => { const l = entries(); return { b: balances(S.members.map(m => m.id), l), t: acertos(l) }; };
+// quanto `b` deve para `a` (negativo: `a` é quem deve)
+const entre = (t, a, b) => t.reduce((s, x) => s + (x.from === b && x.to === a ? x.total : x.from === a && x.to === b ? -x.total : 0), 0);
 const val = e => e.back ? -e.total : e.total, parte = (e, id) => (e.back ? -1 : 1) * (e.shares?.[id] || 0);
 const pagou = (e, id) => e.kind === 'exp' ? paidBy(e)[id] || 0 : 0;
 const canEdit = e => e.by === S.me || (admin() && !S.members.find(m => m.id === e.by && m.claimed && !m.gone));
@@ -127,12 +129,14 @@ function linhaE(e, p = S.me) {
 }
 const porData = (a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : b.at - a.at;
 const porDia = l => { let u = '', h = ''; for (const e of l.sort(porData)) { if (e.date !== u) { h += (u ? '</ul>' : '') + `<h3 class="dia">${dia(e.date)}</h3><ul class="lista">`; u = e.date; } h += linhaE(e); } return h + (u ? '</ul>' : ''); };
+// cada lançamento que entra na conta entre você e a pessoa
+const itens = id => vivos().map(e => [e, entreDois(e, S.me, id)]).filter(q => q[1]).sort((a, b) => porData(a[0], b[0])).map(([e, q]) => `<li class="n"><a class="liso cresce" href="#gasto-${esc(e.id)}">${e.kind === 'pay' ? 'Acerto' : esc(e.desc)}<br><span class="mut peq">${e.kind === 'pay' ? `${nm(e.from)} pagou` : quemPagou(e)}</span></a><span class="num ${cor(q)}">${sinal(q)}</span></li>`).join('');
 function cartao(t) {
   const devo = t.from === S.me, rec = t.to === S.me, meu = devo || rec;
   const frase = devo ? `Você paga ${esc(M(t.to).name)}` : rec ? `${esc(M(t.from).name)} paga você` : `${esc(M(t.from).name)} paga ${esc(M(t.to).name)}`;
   const zap = `Oi ${M(t.from).name}! No racha do ${S.name} falta você me passar ${brl(t.total)}. Os detalhes estão aqui: ${location.origin}/g/${gid}`;
   return `<div class="acerto"><div class="linha">${av(t.from, 'm')}<span class="cresce"><b>${frase}</b></span><span class="num ${devo ? 'neg' : rec ? 'pos' : ''}">${brl(t.total)}</span></div>
-  ${meu || admin() ? `<div class="par">${devo ? `<a class="btn az peqb" href="#pagar-${t.from}-${t.to}">${M(t.to).pix ? 'Pagar com Pix' : 'Pagar'}</a>` : `<a class="btn peqb" href="#pagar-${t.from}-${t.to}">Já foi pago</a>`}${rec ? `<a class="btn peqb" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(zap)}">Cobrar no Whats</a>` : ''}</div>` : ''}</div>`;
+  ${meu || admin() ? `<div class="par">${devo ? `<a class="btn az peqb" href="#pagar-${t.from}-${t.to}">${M(t.to).pix ? 'Pagar com Pix' : 'Pagar'}</a>` : `<a class="btn peqb" href="#pagar-${t.from}-${t.to}">Já foi pago</a>`}${rec ? `<a class="btn peqb" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(zap)}">Cobrar no Whats</a>` : ''}</div>` : ''}${meu && location.hash !== `#pessoa-${devo ? t.to : t.from}` ? `<details ${devo ? 'open' : ''}><summary class="txt">O que foi cada coisa</summary><ul class="contas itens">${itens(devo ? t.to : t.from)}</ul></details>` : ''}</div>`;
 }
 // ---------- telas ----------
 const dicaRapida = t => {
@@ -143,18 +147,20 @@ const dicaRapida = t => {
 const V = {
   inicio() {
     const { b, t } = conta(), v = b[S.me].bal, es = vivos();
-    const outros = ativos().filter(m => m.id !== S.me).sort((x, y) => Math.abs(b[y.id].bal) - Math.abs(b[x.id].bal)).slice(0, 8);
-    const ord = S.members.filter(m => outros.includes(m)).map(m => m.id), meus = t.filter(x => x.from === S.me || x.to === S.me);
+    const cm = Object.fromEntries(S.members.map(m => [m.id, entre(t, S.me, m.id)])); // a conta de cada um com você, não com o grupo
+    const outros = ativos().filter(m => m.id !== S.me).sort((x, y) => Math.abs(cm[y.id]) - Math.abs(cm[x.id])).filter((m, i) => i < 8 || cm[m.id]);
+    const ord = S.members.filter(m => outros.includes(m)).map(m => m.id), devo = t.filter(x => x.from === S.me), rec = t.filter(x => x.to === S.me);
     const centro = !es.length ? `<h1>Mesa vazia</h1><p>Registre o primeiro gasto aqui embaixo.</p>`
-      : v ? `<p>${v > 0 ? 'Você tem a receber' : 'Você está devendo'}</p><div class="val">${brl(Math.abs(v))}</div>` : `<p>Você está quite</p><div class="val">R$ 0,00</div>`;
+      : v ? `<p>${v > 0 ? 'No total, você recebe' : 'No total, você deve'}</p><div class="val">${brl(Math.abs(v))}</div>` : `<p>${devo.length ? 'O que você deve e recebe empata' : 'Você está quite'}</p><div class="val">R$ 0,00</div>`;
     const ult = es.sort((x, y) => y.at - x.at).slice(0, 8), nv = es.filter(novo).length, er = es.filter(e => e.flag);
     return `<section class="mar"><div class="topo"><a class="redondo" href="/" aria-label="Meus grupos">${ic('volta')}</a><h1 class="corta">${esc(S.name)}</h1><a class="redondo" href="/#conta" aria-label="Minha conta">${ic('eu')}</a></div>
-    ${mesa(ord, centro, id => `<button data-a="ir" data-h="pessoa-${id}" aria-label="Painel de ${esc(M(id).name)}, saldo ${sinal(b[id].bal)}">${av(id)}<span><span class="corta">${esc(M(id).name)}</span><b>${b[id].bal ? sinal(b[id].bal) : 'quite'}</b></span></button>`)}</section>
+    ${mesa(ord, centro, id => `<button data-a="ir" data-h="pessoa-${id}" aria-label="Painel de ${esc(M(id).name)}, ${cm[id] > 0 ? 'te deve ' + brl(cm[id]) : cm[id] < 0 ? 'você deve ' + brl(-cm[id]) : 'quite com você'}">${av(id)}<span><span class="corta">${esc(M(id).name)}</span>${cm[id] ? `<span class="rot">${cm[id] > 0 ? 'te deve' : 'você deve'}</span><b>${brl(Math.abs(cm[id]))}</b>` : '<b>quite</b>'}</span></button>`)}</section>
     <main class="pag">${avisos()}${S.closed ? `<div class="aviso">${ic('ok')}<span>Grupo encerrado. Falta só acertar o que ficou.</span></div>` : ''}
+    ${devo.length ? `<section><div class="cab"><h2>Você precisa pagar</h2></div><div class="acertos">${devo.map(cartao).join('')}</div></section>` : ''}
     ${S.closed ? '' : `<form data-f="rapido" class="rapido"><label for="rap"><h2>O que você pagou?</h2></label><div class="linha"><input type="text" id="rap" maxlength="160" placeholder="cerveja 80" autocomplete="off" enterkeyhint="go"><button class="btn am" aria-label="Registrar">${ic('mais')}</button></div><p class="mut peq" id="rapd">${dicaRapida('')}</p></form>`}
     ${er.length ? `<div class="aviso erro"><span class="cresce">${er.length === 1 ? `Avisaram que tem erro em <b>${esc(er[0].desc || 'um acerto')}</b>.` : `Tem ${er.length} lançamentos marcados com erro.`}</span><a class="txt" href="#${er.length === 1 ? 'gasto-' + esc(er[0].id) : 'gastos'}">Ver</a></div>` : ''}
     ${ult.length ? `<section><div class="cab"><h2>O que a galera registrou</h2><a class="txt" href="#gastos">Ver tudo</a></div>${nv ? `<p class="mut">${nv} ${nv > 1 ? 'novidades' : 'novidade'} desde a sua última visita.</p>` : ''}<ul class="lista">${ult.map(e => linhaE(e)).join('')}</ul></section>` : ''}
-    ${meus.length ? `<section><div class="cab"><h2>Para você acertar</h2></div><div class="acertos">${meus.map(cartao).join('')}</div></section>` : es.length ? `<p class="vazio">Você não tem nada para acertar agora.</p>` : ''}
+    ${rec.length ? `<section><div class="cab"><h2>Quem te deve</h2></div><div class="acertos">${rec.map(cartao).join('')}</div></section>` : es.length && !devo.length ? `<p class="vazio">Você não tem nada para acertar agora.</p>` : ''}
     <div class="par"><a class="btn" href="#pessoa-${S.me}">Meu painel</a><a class="btn" href="#ajuda">Como funciona</a></div></main>${nav('inicio')}`;
   },
   gastos() {
@@ -173,7 +179,7 @@ const V = {
     <main class="pag">${avisos()}${meus.length ? `<section><div class="cab"><h2>Os seus</h2></div><div class="acertos">${meus.map(cartao).join('')}</div></section>` : ''}
     ${resto.length ? `<section><div class="cab"><h2>Do resto da galera</h2></div><div class="acertos">${resto.map(cartao).join('')}</div></section>` : ''}
     ${t.length ? `<button class="btn" data-a="resumo">${ic('manda')} Mandar resumo no grupo</button>` : ''}
-    <section><div class="cab"><h2>Saldo de cada um</h2></div><ul class="contas">${ativos().slice().sort((x, y) => b[y.id].bal - b[x.id].bal).map(m => `<li style="font-weight:500;font-size:17px"><span>${nm(m.id)}</span><span class="num ${cor(b[m.id].bal)}">${sinal(b[m.id].bal)}</span></li>`).join('')}<li><span>Soma, tem que dar zero</span><span class="num">${brl(soma)}</span></li></ul></section>
+    <section><div class="cab"><h2>Saldo de cada um com o grupo</h2></div><ul class="contas">${ativos().slice().sort((x, y) => b[y.id].bal - b[x.id].bal).map(m => `<li style="font-weight:500;font-size:17px"><span>${nm(m.id)}</span><span class="num ${cor(b[m.id].bal)}">${sinal(b[m.id].bal)}</span></li>`).join('')}<li><span>Soma, tem que dar zero</span><span class="num">${brl(soma)}</span></li></ul></section>
     ${pg.length ? `<section><div class="cab"><h2>Pagamentos registrados</h2></div>${porDia(pg)}</section>` : ''}</main>${nav('acertos')}`;
   },
   galera() {
@@ -187,12 +193,16 @@ const V = {
   pessoa(id) {
     const m = S.members.find(x => x.id === id); if (!m) return sumiu();
     const { b, t } = conta(), x = b[id], es = vivos().filter(e => [e.from, e.to].includes(id) || pagou(e, id) || e.shares?.[id]).sort(porData), v = id === S.me;
+    const cd = v ? 0 : entre(t, S.me, id), dd = v ? '' : itens(id), nd = t.filter(q => (q.from === id && q.to === S.me) || (q.to === id && q.from === S.me));
     const cs = {}; for (const e of es) if (e.shares?.[id]) cs[e.cat] = (cs[e.cat] || 0) + parte(e, id);
-    const cl = Object.entries(cs).sort((p, q) => q[1] - p[1]), mx = cl[0]?.[1] || 1, seus = t.filter(q => q.from === id || q.to === id);
+    const cl = Object.entries(cs).sort((p, q) => q[1] - p[1]), mx = cl[0]?.[1] || 1, seus = t.filter(q => (q.from === id || q.to === id) && !nd.includes(q));
     return `${barra(v ? 'Seu painel' : esc(m.name), v ? '' : '')}<main class="pag sub" style="padding-top:8px">
-    <div class="linha">${av(id, 'g')}<div><p class="mut">${x.bal > 0 ? 'Tem a receber' : x.bal < 0 ? 'Está devendo' : 'Está quite'}</p><div class="num ${cor(x.bal)}" style="font-size:36px;line-height:1.1;font-weight:750">${brl(Math.abs(x.bal))}</div></div></div>
+    ${v ? '' : `<section><div class="linha" style="margin-bottom:10px">${av(id, 'g')}<div><p class="mut">${cd > 0 ? 'Te deve' : cd < 0 ? 'Você deve' : 'Com você'}</p><div class="num ${cor(cd)}" style="font-size:36px;line-height:1.1;font-weight:750">${cd ? brl(Math.abs(cd)) : 'Quite'}</div></div></div>
+    ${dd ? `<ul class="contas">${dd}<li><span>${cd > 0 ? `${esc(m.name)} te deve` : cd < 0 ? 'Você deve' : 'Quite'}</span><span class="num ${cor(cd)}">${brl(Math.abs(cd))}</span></li></ul>` : ''}${nd.length ? `<div class="acertos" style="margin-top:12px">${nd.map(cartao).join('')}</div>` : ''}</section>
+    <h2>Com o grupo todo</h2>`}
+    <div class="linha">${v ? av(id, 'g') : ''}<div><p class="mut">${x.bal > 0 ? 'Tem a receber' : x.bal < 0 ? 'Está devendo' : 'Está quite'}</p><div class="num ${cor(x.bal)}" style="font-size:36px;line-height:1.1;font-weight:750">${brl(Math.abs(x.bal))}</div></div></div>
     <section><h2>De onde vem esse saldo</h2><ul class="contas"><li><span>Pagou em gastos</span><span class="num">+${brl(x.paid)}</span></li><li><span>Consumiu</span><span class="num">−${brl(x.used)}</span></li>${x.sent ? `<li><span>Já pagou em acertos</span><span class="num">+${brl(x.sent)}</span></li>` : ''}${x.got ? `<li><span>Já recebeu em acertos</span><span class="num">−${brl(x.got)}</span></li>` : ''}<li><span>Saldo</span><span class="num ${cor(x.bal)}">${sinal(x.bal)}</span></li></ul></section>
-    ${seus.length ? `<section><div class="cab"><h2>Para ficar quite</h2></div><div class="acertos">${seus.map(cartao).join('')}</div></section>` : ''}
+    ${seus.length ? `<section><div class="cab"><h2>${v ? 'Para ficar quite' : 'Com o resto da galera'}</h2></div><div class="acertos">${seus.map(cartao).join('')}</div></section>` : ''}
     ${cl.length ? `<section><h2 style="margin-bottom:14px">No que gastou</h2><div class="barras">${cl.map(([c, q]) => `<div><div class="linha"><span class="cresce">${CATS[c] || 'Outros'}</span><span class="num">${brl(q)}</span></div><div class="t"><i style="width:${Math.max(2, q / mx * 100)}%"></i></div></div>`).join('')}</div></section>` : ''}
     <section><h2>Lançamentos</h2>${es.length ? `<ul class="lista">${es.map(e => linhaE(e, id)).join('')}</ul>` : '<p class="vazio">Nada lançado ainda.</p>'}</section>
     ${admin() && !v ? `<section><div class="cab"><h2>Administrar ${esc(m.name)}</h2></div><form data-f="renomeia" data-id="${id}" class="linha" style="margin-bottom:12px"><input type="text" id="ren" aria-label="Nome" maxlength="24" value="${esc(m.name)}" required><button class="btn">Renomear</button></form><div class="par">${m.claimed ? `<button class="btn peqb" data-a="passaadm" data-id="${id}">Tornar administrador</button><button class="btn peqb" data-a="desliga" data-id="${id}">Entrou a pessoa errada</button>` : `<button class="btn am peqb" data-a="acesso" data-id="${id}">Mandar convite</button>`}<button class="btn verm peqb" data-a="remover" data-id="${id}">Remover do grupo</button></div></section>` : ''}</main>`;
@@ -223,7 +233,7 @@ const V = {
       ['Todo mundo vê', 'O gasto aparece para o grupo inteiro, com quem lançou e quando. Para avisar na hora, toque em Avisar no Whats depois de salvar.'],
       ['Achou erro?', 'Abra o gasto e toque em Avisar que tem erro. Só quem lançou consegue mudar, então ninguém mexe no gasto do outro.'],
       ['Seu saldo', 'Positivo é dinheiro que você tem a receber. Negativo é o que você deve. Em Meu painel tem a conta aberta, item por item.'],
-      ['Acertar no final', 'A aba Acertos mostra o menor número de Pix para zerar todo mundo. Por isso às vezes você paga alguém que nem te emprestou nada: a conta total é a mesma.'],
+      ['Acertar no final', 'Você paga direto para quem pagou por você. Se os dois se devem, o app já desconta e mostra só a diferença. Toque na pessoa para ver item por item.'],
       ['Pagar', 'Toque em Pagar com Pix, copie o código, pague no banco e volte para registrar. O app não movimenta dinheiro, só anota.']];
     return `${barra('Como funciona')}<main class="pag sub" style="padding-top:8px;gap:20px">${p.map(([t, x]) => `<section><h2>${t}</h2><p style="margin-top:4px">${x}</p></section>`).join('')}<section class="acerto"><h2>Deixe na tela do celular</h2><p>${/Android/.test(navigator.userAgent) ? 'No Chrome, toque nos três pontinhos e em Adicionar à tela inicial.' : 'No Safari, toque em Compartilhar e em Adicionar à Tela de Início.'} Ele abre como um app. Vai pedir para entrar mais uma vez.</p></section><p class="mut">Nada se perde: apagar só manda para a lixeira, tudo fica no histórico e, sem internet, o gasto espera no celular até o sinal voltar.</p></main>`;
   },
