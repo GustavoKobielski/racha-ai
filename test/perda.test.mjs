@@ -21,3 +21,8 @@ test('12 gravações no mesmo registro ao mesmo tempo: todas contam', async () =
 test('foto que sumiu volta da cópia', async () => {
   const bs = await ligaBlobs(fs.mkdtempSync('/tmp/perda-')); const b = new Uint8Array([255, 216, 255, 9]).buffer; await guardaFoto('g/f1', b); await photos().delete('g/f1'); assert.equal((await leFoto('g/f1')).byteLength, 4); assert.ok(await photos().getMetadata('g/f1')); assert.equal(await leFoto('g/nada'), null); await bs.stop();
 });
+test('se o registro do administrador sumir, ninguém toma o lugar dele', async () => {
+  const bs = await ligaBlobs(fs.mkdtempSync('/tmp/perda-')), { cfg } = await import('../netlify/lib/contas.mjs'); assert.equal((await cfg()).setup, true);
+  await C.put('cfg', { admin: 'dono', at: 1 }); await C.put('acc/dono', { id: 'dono', email: 'd@x.com' }); await contas().delete('acc/dono'); assert.equal((await cfg()).setup, false); await bs.stop();
+});
+test('limite vale para a rede inteira no IPv6', async () => { const { rede } = await import('../netlify/lib/contas.mjs'); assert.equal(rede('2001:db8:1:2:aaaa::1'), rede('2001:0db8:1:2:bbbb:1:2:3')); assert.notEqual(rede('2001:db8:1:2::1'), rede('2001:db8:1:3::1')); assert.equal(rede('1.2.3.4'), '1.2.3.4'); });

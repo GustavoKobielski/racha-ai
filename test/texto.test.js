@@ -11,3 +11,5 @@ test('palavra curta desconhecida pede confirmação', () => { assert.ok(duvidoso
 test('e-mail', () => { for (const m of ['ana@gmail.com', 'Joao.Silva+praia@empresa.com.br', 'x_1@sub.dominio.net']) assert.equal(problemaEmail(m), null, m); for (const m of ['', 'ana', 'ana@', 'ana@gmail', 'a b@gmail.com', 'ana..b@gmail.com', '<x>@gmail.com', 'ana@gmail.com,b@x.com']) assert.ok(problemaEmail(m), m); assert.match(problemaEmail('ana@gmial.com'), /ana@gmail\.com/); });
 test('senhas fracas não passam', () => { const q = { email: 'rodrigo.z@gmail.com', nome: 'Rodrigo Zielinski' };
   for (const x of ['', '1234567', '12345678', 'aaaaaaaa', 'abababab', 'qwertyuiop', 'rodrigo99', 'Senha123', 'rodrigo.z@gmail.com', 'rodrigoz1']) assert.ok(problemaSenha(x, q), x); for (const x of ['praia sol cerveja', 'Tr4v3ss3iro!', 'marreco-azul-7']) assert.equal(problemaSenha(x, q), null, x); });
+import { nomesDe } from '../public/texto.js';
+test('lista colada vira nomes', () => { assert.deepEqual(nomesDe('1. João\n2) Bia ✅\n- Léo, léo; @Rafa\n+55 47 99999-8888\nAna e Caio\n\n🎉', ['bia']), ['João', 'Léo', 'Rafa', 'Ana', 'Caio']); });

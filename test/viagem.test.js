@@ -23,6 +23,6 @@ test('viagem completa bate com a conta de papel', async t => {
   const b = balances(M, v.entries); let pior = 0; for (const m of M) pior = Math.max(pior, Math.abs(b[m].bal - papel[m])); assert.equal(Object.values(b).reduce((s, x) => s + x.bal, 0), 0);
   t.diagnostic(`maior diferença contra a conta de papel: ${(pior / 100).toFixed(2)} real em 150 lançamentos; abriu em ${ms.toFixed(0)} ms`); assert.ok(pior < 60, 'só centavos de arredondamento, deu ' + pior);
   // todo mundo paga o que o app mandou: tem que zerar
-  const ac = settle(Object.fromEntries(M.map(m => [m, b[m].bal]))); assert.ok(ac.length <= 6); for (const a of ac) await cs[M.indexOf(a.from)](`g/${id}/op`, { op: 'pay.save', id: U(), ...a, date: '2027-01-02' });
+  const ac = settle(Object.fromEntries(M.map(m => [m, b[m].bal]))); assert.ok(ac.length <= 6); for (const a of ac) { const pid = U(), r = await cs[M.indexOf(a.from)](`g/${id}/op`, { op: 'pay.save', id: pid, ...a, date: '2027-01-02' }), e = r.entries.find(x => x.id === pid); assert.ok(e.pend); await cs[M.indexOf(a.to)](`g/${id}/op`, { op: 'pay.ok', id: pid, rev: e.rev }); }
   const f = await cs[6]('g/' + id), z = balances(M, f.entries); assert.ok(M.every(m => z[m].bal === 0), 'todo mundo quite'); assert.equal((await cs[2]('me')).groups[0].bal, 0); t.diagnostic(`${ac.length} Pix zeraram os 7`);
 });

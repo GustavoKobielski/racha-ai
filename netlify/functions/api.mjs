@@ -1,9 +1,9 @@
 import { Err, live, contas, photos, guardaFoto, leFoto, G, C, listar, lerTodos, readGroup, repair } from '../lib/store.mjs';
 import * as K from '../lib/contas.mjs';
-import { computeShares, checkPayers, paidBy, balances, brl } from '../../public/calc.js';
+import { computeShares, checkPayers, paidBy, balances, acertos, entreDois, normalizePix, brl } from '../../public/calc.js';
 
-const { bad, rid, texto } = K, DIA = 864e5, MIN = 6e4, CORES = 12;
-const json = (o, status = 200, h = {}) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...h } });
+const { bad, rid, texto } = K, semPlano = m => { throw new Err(400, m, 'plano'); }, DIA = 864e5, MIN = 6e4, CORES = 12;
+const json = (o, status = 200, h = {}) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex', ...h } });
 const cents = v => { if (!Number.isInteger(v) || v <= 0 || v > 100_000_000) bad('Valor inválido.'); return v; };
 const data = v => { if (typeof v !== 'string' || !/^20\d\d-\d\d-\d\d$/.test(v) || isNaN(Date.parse(v)) || new Date(v).toISOString().slice(0, 10) !== v) bad('Data inválida.'); return v; };
 const uid = v => { if (typeof v !== 'string' || !/^[a-z0-9-]{8,40}$/i.test(v)) bad('Identificador inválido.'); return v; };
@@ -20,16 +20,39 @@ const livre = (d, n, menos) => { n = texto(n, 'membro'); if (ativos(d).some(m =>
 const convite = () => ({ inv: rid(20), exp: Date.now() + 7 * DIA });
 const vale = i => i?.inv && i.exp > Date.now();
 const porConvite = (d, inv) => typeof inv === 'string' && inv.length === 20 ? ativos(d).find(m => !m.uid && vale(d.inv[m.id]) && d.inv[m.id].inv === inv) : null;
-const view = (d, me, u) => ({
-  id: d.meta.id, name: d.meta.name, admin: d.meta.admin, closed: d.meta.closed || null, v: d.v, me, user: { name: u.name, email: u.email, role: u.role },
-  members: d.members.map(m => ({ id: m.id, name: m.name, color: m.color, pix: m.pix, pixAt: m.pixAt, gone: m.gone, claimed: !!m.uid, ...(me === d.meta.admin && !m.gone && !m.uid && vale(d.inv[m.id]) && { inv: d.inv[m.id].inv, exp: d.inv[m.id].exp }) })),
+// A chave Pix (que pode ser CPF ou celular) só vai para quem precisa pagar aquela pessoa
+const linkVale = d => { const l = d.inv.link; return l?.t && l.exp > Date.now() ? l : null; };
+const porLink = (d, t) => { const l = linkVale(d); return typeof t === 'string' && t.length === 20 && l?.t === t ? l : null; };
+const idPed = p => K.sha('ped' + p.uid).slice(0, 12);
+const view = (d, me, u, cobra) => { const pago = new Set([me, ...acertos(d.entries).filter(t => t.from === me).map(t => t.to)]); return {
+  id: d.meta.id, name: d.meta.name, admin: d.meta.admin, closed: d.meta.closed || null, tipo: d.meta.tipo || 'role', ini: d.meta.ini, fim: d.meta.fim, plano: verPlano(d, me, cobra), v: d.v, me, user: { name: u.name, email: u.email, role: u.role },
+  members: d.members.map(m => ({ id: m.id, name: m.name, color: m.color, ...(pago.has(m.id) && { pix: m.pix, pixAt: m.pixAt }), gone: m.gone, claimed: !!m.uid, ...(me === d.meta.admin && !m.gone && !m.uid && vale(d.inv[m.id]) && { inv: d.inv[m.id].inv, exp: d.inv[m.id].exp }) })),
+  ...(me === d.meta.admin && { link: linkVale(d), pedidos: d.ped.map(p => ({ id: idPed(p), name: p.name, mid: p.mid, conta: p.conta, about: p.about, at: p.at })).sort((a, b) => a.at - b.at) }),
   entries: d.entries.map(({ log, ...e }) => e),
   log: [d.meta, ...d.members, ...d.entries].flatMap(o => (o.log || []).map(l => ({ ...l, e: o.kind ? o.id : undefined }))).sort((a, b) => b.t - a.t).slice(0, 400),
-});
+}; };
+// O que a pessoa convidada vê antes de criar conta: só a conta dela, sem o resto do grupo
+const resumo = (d, id) => acertos(d.entries).filter(t => t.from === id || t.to === id).map(t => { const o = t.from === id ? t.to : t.from, m = d.members.find(x => x.id === o); return { name: m.name, color: m.color, deve: t.from === id, total: t.total, ...(t.from === id && m.pix && { pix: m.pix }), itens: d.entries.map(e => ({ desc: e.kind === 'pay' ? 'Acerto' : e.desc, date: e.date, v: entreDois(e, o, id) })).filter(x => x.v) }; });
+
+// ---------- planos. Só valem depois que o administrador liga a cobrança; grupo criado antes continua completo.
+// Preço, limites, Pix e responsável são configurados por quem administra o app, na tela Planos.
+const PADRAO = { on: null, avulso: 1990, dias: 60, anual: 8990, evento: 14990, gente: 25, gentee: 100, pessoas: 5, gastos: 30, gastosg: 15, fotos: 2, grupos: 1, pix: null, nome: '', email: '', zap: '' };
+const TUDO = { pessoas: 60, gastos: 3000, fotos: 1000 };
+const cobrando = async () => ({ ...PADRAO, ...(await C.get('cfg'))?.plan });
+const livreDeLimite = (meta, P) => !P.on || meta.at < P.on || meta.ate > Date.now();
+// Ninguém é barrado na entrada: grupo maior pode chamar todo mundo, só tem menos gastos para testar.
+const plano = (meta, P, gente = 0) => !P.on || meta.at < P.on ? { nome: 'completo', ...TUDO } : meta.ate > Date.now() ? { nome: 'completo', ...TUDO, nivel: meta.nivel || 'avulso', pessoas: meta.nivel === 'medida' ? meta.teto : meta.nivel === 'evento' ? P.gentee : P.gente } : { nome: 'gratis', pessoas: P.gente, pequeno: P.pessoas, gastos: gente > P.pessoas ? P.gastosg : P.gastos, fotos: P.fotos };
+// quem já tem o Evento valendo não perde o tamanho ao comprar um passe menor
+const subir = (m, k) => { const o = ['avulso', 'anual', 'evento', 'medida'], a = m.ate > Date.now() ? m.nivel : null; return o.indexOf(a) > 1 && o.indexOf(a) > o.indexOf(k) ? a : k; };
+const usoDe = d => ({ pessoas: ativos(d).length, gastos: d.entries.filter(e => e.kind === 'exp' && !e.del).length, fotos: d.entries.filter(e => e.photo && !e.del).length });
+const verPlano = (d, me, P) => P.on ? { ...plano(d.meta, P, ativos(d).length), antigo: d.meta.at < P.on, ate: d.meta.ate || null, uso: usoDe(d), pede: d.meta.pede || null, por: d.meta.por || null, avulso: P.avulso, dias: P.dias, anual: P.anual, evento: P.evento, gente: P.gente, gentee: P.gentee, pix: P.pix, fala: fala(P) } : null;
+const fala = P => P.nome ? { email: P.email, zap: P.zap || null } : null;
+const publicoP = P => ({ resp: P.nome ? { nome: P.nome, email: P.email } : null, precos: P.on ? { avulso: P.avulso, dias: P.dias, anual: P.anual, evento: P.evento, gente: P.gente, gentee: P.gentee, fala: fala(P), pessoas: P.pessoas, gastos: P.gastos, gastosg: P.gastosg, fotos: P.fotos } : null });
+const VEJA = ' Qualquer pessoa do grupo pode liberar para todos.';
 
 function cleanSplit(d, s) {
   const has = id => d.members.some(m => m.id === id) || bad('Alguém da divisão não está no grupo.');
-  const ids = a => { if (!Array.isArray(a) || a.length > 60) bad('Divisão inválida.'); const u = [...new Set(a)]; u.forEach(has); return u; };
+  const ids = a => { if (!Array.isArray(a) || a.length > 340) bad('Divisão inválida.'); const u = [...new Set(a)]; u.forEach(has); return u; };
   const map = (o, max) => { const r = {}; for (const [k, v] of Object.entries(o || {})) { has(k); if (!Number.isInteger(v) || v < 0 || v > max) bad('Divisão inválida.'); if (v) r[k] = v; } return r; };
   if (s?.mode === 'equal') return { mode: 'equal', who: ids(s.who) };
   if (s?.mode === 'parts') return { mode: 'parts', parts: map(s.parts, 99) };
@@ -67,8 +90,8 @@ async function upsert(d, me, o, fresh) {
 }
 const CATS = ['mercado', 'comida', 'bebida', 'casa', 'transporte', 'festa', 'passeio', 'outros'];
 const ops = {
-  'expense.save'(d, me, o) {
-    aberto(d);
+  'expense.save'(d, me, o, p) {
+    aberto(d); if (o.baseRev == null && usoDe(d).gastos >= p.gastos && !d.entries.some(e => e.id === o.id)) semPlano(`Acabaram os ${p.gastos} gastos do plano grátis.${VEJA}`);
     const total = cents(o.total), split = cleanSplit(d, o.split), r = computeShares(total, split); if (r.error) bad(r.error);
     let payers, payer = o.payer;
     if (o.payers) {
@@ -76,19 +99,25 @@ const ops = {
       payer = Object.keys(payers).sort((a, b) => payers[b] - payers[a])[0]; if (Object.keys(payers).length < 2) payers = undefined;
     }
     if (!d.members.some(m => m.id === payer)) bad('Escolha quem pagou.');
+    if (o.photo && d.entries.find(e => e.id === o.id)?.photo !== o.photo && usoDe(d).fotos - (d.entries.find(e => e.id === o.id && !e.del)?.photo ? 1 : 0) >= p.fotos) (p.nome === 'gratis' ? semPlano : bad)(`Este grupo já usou as ${p.fotos} fotos do plano.${p.nome === 'gratis' ? VEJA : ''}`);
+    // quem já saiu do grupo não pode ganhar dívida nova
+    const antes = d.entries.find(e => e.id === o.id), saiu = [...Object.keys(r.shares), payer].find(i => d.members.find(m => m.id === i)?.gone && !antes?.shares?.[i] && antes?.payer !== i); if (saiu) bad(`${nome(d, saiu)} não está mais no grupo.`);
     return upsert(d, me, o, { payers, photo: o.photo ? uid(o.photo) : undefined, back: o.back === true || undefined, obs: String(o.obs || '').trim().slice(0, 200) || undefined, kind: 'exp', desc: texto(o.desc, 'gasto'), cat: CATS.includes(o.cat) ? o.cat : 'outros', date: data(o.date), payer, total, split, shares: r.shares });
   },
   'pay.save'(d, me, o) {
     member(d, o.from); member(d, o.to); if (o.from === o.to) bad('Escolha duas pessoas diferentes.');
+    const cred = d.members.find(m => m.id === o.to), pend = o.from === me && !!cred.uid; // quem deve avisa; quem recebe confirma
     if (![o.from, o.to, d.meta.admin].includes(me)) throw new Err(403, `Só ${nome(d, o.from)} ou ${nome(d, o.to)} pode registrar esse pagamento.`);
-    return upsert(d, me, o, { kind: 'pay', from: o.from, to: o.to, total: cents(o.total), date: data(o.date) });
+    return upsert(d, me, o, { kind: 'pay', from: o.from, to: o.to, total: cents(o.total), date: data(o.date), pend: pend || undefined });
   },
+  'pay.ok': (d, me, o) => G.change(ekey(d, o.id), e => { if (!e || e.kind !== 'pay') sumiu(); if (e.del) bad('Esse pagamento foi apagado.'); if (!e.pend) return null; if (e.to !== me) throw new Err(403, `Só ${nome(d, e.to)} pode confirmar que recebeu.`); if (e.rev !== o.rev) throw new Err(409, 'Esse pagamento mudou agora há pouco. Confira o valor de novo.'); delete e.pend; delete e.flag; e.rev++; return nota(e, me, `confirmou que recebeu ${brl(e.total)} de ${nome(d, e.from)}`); }),
   'entry.delete': (d, me, o) => G.change(ekey(d, o.id), e => {
     if (!e) sumiu(); if (e.del) return null; if (e.kind === 'exp') aberto(d); if (!podeEditar(d, me, e)) semDireito(d, 'apagar', e);
     Object.assign(e, { del: Date.now(), delBy: me, rev: e.rev + 1 }); return nota(e, me, `apagou ${rotulo(d, e)}`);
   }),
-  'entry.restore': (d, me, o) => G.change(ekey(d, o.id), e => {
-    if (!e) sumiu(); if (!e.del) return null; if (e.kind === 'exp') aberto(d); if (!podeEditar(d, me, e)) semDireito(d, 'restaurar', e);
+  // restaurar conta como gasto novo, senão apagar e restaurar driblava o limite
+  'entry.restore': (d, me, o, p) => G.change(ekey(d, o.id), e => {
+    if (!e) sumiu(); if (!e.del) return null; if (e.kind === 'exp') aberto(d); if (!podeEditar(d, me, e)) semDireito(d, 'restaurar', e); if (e.kind === 'exp' && usoDe(d).gastos >= p.gastos) semPlano(`O grupo está no limite de ${p.gastos} gastos do plano grátis.${VEJA}`);
     delete e.del; delete e.delBy; e.rev++; return nota(e, me, `restaurou ${rotulo(d, e)}`);
   }),
   // Conversa em cada lançamento. "Tem erro" acende um aviso para todos até alguém resolver.
@@ -97,11 +126,27 @@ const ops = {
     e.com = [...(e.com || []), { by: me, t: Date.now(), txt, ...(o.flag === true && { flag: true }) }].slice(-100); if (o.flag === true) { e.flag = { by: me, t: Date.now() }; nota(e, me, `avisou que tem erro em ${rotulo(d, e)}`); } return e;
   }),
   'entry.solve': (d, me, o) => G.change(ekey(d, o.id), e => { if (!e) sumiu(); if (!e.flag) return null; if (e.flag.by !== me && !podeEditar(d, me, e)) semDireito(d, 'marcar como resolvido', e); delete e.flag; return nota(e, me, `marcou como resolvido: ${rotulo(d, e)}`); }),
-  async 'member.add'(d, me, o) {
-    const n = livre(d, o.name); if (d.members.length >= 60) bad('O limite é de 60 pessoas por grupo.');
+  async 'member.add'(d, me, o, p) {
+    const n = livre(d, o.name); if (ativos(d).length >= p.pessoas || d.members.length >= 340) bad(`Este grupo vai até ${p.pessoas} pessoas.${p.nivel || p.nome === 'gratis' ? (p.nivel === 'evento' || p.nivel === 'medida' ? ' Para um grupo maior, fale com a gente.' : ' O passe Evento cabe mais gente.') : ''}`);
     const m = { id: rid(6), name: n, color: d.members.length % CORES, pix: null, uid: null, at: Date.now() };
     await G.put(`${d.meta.id}/a/${m.id}`, convite()); await G.put(mkey(d, m.id), nota(m, me, `adicionou ${n} ao grupo`), { onlyIfNew: true });
   },
+  // Vários de uma vez. Nome repetido ou estranho não derruba os outros: volta na lista do que faltou.
+  async 'member.addn'(d, me, o, p) {
+    if (!Array.isArray(o.names) || !o.names.length || o.names.length > 100) bad('Mande de 1 a 100 nomes.'); const fora = [], novos = [];
+    for (const x of o.names) try { const n = livre(d, x); if (ativos(d).length >= p.pessoas || d.members.length >= 340) bad(`o grupo vai até ${p.pessoas} pessoas`); const m = { id: rid(6), name: n, color: d.members.length % CORES, pix: null, uid: null, at: Date.now() + novos.length }; novos.push(m); d.members.push(m); } catch (e) { if (!(e instanceof Err)) throw e; fora.push({ name: String(x).slice(0, 24), por: e.message }); }
+    if (!novos.length) bad(`Ninguém foi adicionado. ${fora[0].por}`);
+    await Promise.all(novos.flatMap(m => [G.put(`${d.meta.id}/a/${m.id}`, convite()), G.put(mkey(d, m.id), nota(m, me, `adicionou ${m.name} ao grupo`), { onlyIfNew: true })])); return { fora };
+  },
+  // Link do grupo: um só para todo mundo. Vale 7 dias, dá para trocar ou desligar.
+  async 'link.on'(d, me, o) { soAdmG(d, me); const l = o.novo ? null : linkVale(d); await G.put(`${d.meta.id}/a/link`, { t: l?.t || rid(20), exp: Date.now() + 7 * DIA, aprova: o.aprova !== false }); },
+  async 'link.off'(d, me) { soAdmG(d, me); await live().delete(`${d.meta.id}/a/link`); },
+  async 'ped.ok'(d, me, o, p) {
+    soAdmG(d, me); const q = d.ped.find(x => idPed(x) === o.id) || bad('Esse pedido não existe mais.'), key = `${d.meta.id}/p/${q.uid}`, c = await C.get('acc/' + q.uid);
+    if (!c || c.deleted || c.blocked) { await live().delete(key); bad('Essa conta não existe mais.'); }
+    await poe(d, c, q, p); await live().delete(key);
+  },
+  async 'ped.no'(d, me, o) { soAdmG(d, me); const q = d.ped.find(x => idPed(x) === o.id); if (q) await live().delete(`${d.meta.id}/p/${q.uid}`); },
   'member.rename'(d, me, o) { if (o.id !== me) soAdmG(d, me); member(d, o.id); const n = livre(d, o.name, o.id); return G.change(mkey(d, o.id), m => { const was = m.name; if (was === n) return null; m.name = n; return nota(m, me, `mudou o nome de ${was} para ${n}`); }); },
   async 'member.invite'(d, me, o) { soAdmG(d, me); const m = member(d, o.id); if (m.uid) bad(`${m.name} já entrou.`); await G.put(`${d.meta.id}/a/${m.id}`, convite()); },
   // Solta a pessoa da conta (entrou no lugar errado, trocou de conta) e gera outro convite
@@ -123,11 +168,27 @@ const ops = {
     await G.change(mkey(d, me), x => nota({ ...x, uid: null, pix: null, pixAt: null }, me, 'saiu do grupo'));
   },
   'group.rename'(d, me, o) { soAdmG(d, me); const n = texto(o.name, 'grupo'); return G.change(`${d.meta.id}/meta`, g => nota({ ...g, name: n }, me, `mudou o nome do grupo para ${n}`)); },
+  'group.info'(d, me, o) { soAdmG(d, me); if (!['role', 'viagem', 'casa'].includes(o.tipo)) bad('Tipo de grupo inválido.'); let ini, fim; if (o.tipo === 'viagem' && (o.ini || o.fim)) { ini = data(o.ini); fim = data(o.fim); if (fim < ini) bad('A volta não pode ser antes da ida.'); } return G.change(`${d.meta.id}/meta`, g => nota({ ...g, tipo: o.tipo, ini, fim }, me, 'mudou o tipo ou as datas do grupo')); },
+  // Qualquer pessoa do grupo paga. O grupo é liberado na hora por 24 h, uma vez só, enquanto o Pix é conferido.
+  async 'plan.ask'(d, me, o) { const P = await cobrando(); if (!P.on || !P.pix) bad('Os planos não estão ligados.'); if (!['avulso', 'anual', 'evento'].includes(o.k)) bad('Plano inválido.'); if (d.meta.pede) bad('Você já avisou. Falta a gente conferir o Pix.'); return G.change(`${d.meta.id}/meta`, g => g.pede ? null : nota({ ...g, pede: { k: o.k, t: Date.now(), v: P[o.k], by: me, base: g.ate || 0, nivel: g.nivel || null }, ...(!g.prov && { prov: Date.now(), nivel: subir(g, o.k), ate: Math.max(g.ate || 0, Date.now() + DIA) }) }, me, 'avisou que pagou o plano completo')); },
   'group.admin'(d, me, o) { soAdmG(d, me); const m = member(d, o.id); if (!m.uid) bad(`${m.name} ainda não entrou no app.`); return G.change(`${d.meta.id}/meta`, g => { if (g.admin !== me) soAdmG(d, null); return nota({ ...g, admin: m.id }, me, `passou a administração para ${m.name}`); }); },
   'group.close'(d, me, o) { soAdmG(d, me); return G.change(`${d.meta.id}/meta`, g => nota({ ...g, closed: o.on ? Date.now() : null }, me, o.on ? 'encerrou o grupo' : 'reabriu o grupo')); },
 };
 const COM_SENHA = new Set(['group.admin', 'member.unlink']);
 
+// Liga uma conta a um lugar do grupo. O registro mem/ é a trava: a mesma conta nunca ocupa dois lugares.
+async function poe(d, c, { mid, name }, p) {
+  const gid = d.meta.id; if (ativos(d).some(m => m.uid === c.id)) bad('Essa pessoa já está no grupo.');
+  let m = mid ? member(d, mid) : null; if (m?.uid) bad(`Alguém já entrou como ${m.name}.`);
+  if (!m) { const n = livre(d, name); if (ativos(d).length >= p.pessoas || d.members.length >= 340) bad(`Este grupo vai até ${p.pessoas} pessoas.${p.nivel || p.nome === 'gratis' ? (p.nivel === 'evento' || p.nivel === 'medida' ? ' Para um grupo maior, fale com a gente.' : ' O passe Evento cabe mais gente.') : ''}`); m = { id: rid(6), name: n, color: d.members.length % CORES, at: Date.now(), novo: true }; }
+  let ok; const mem = `mem/${c.id}/${gid}`; await C.change(mem, x => { ok = !x || !!x.left; return ok ? { mid: m.id, at: Date.now() } : null; }); if (!ok) bad('Essa pessoa já está no grupo.');
+  const dados = { uid: c.id, pix: c.pix || null, pixAt: c.pixAt || null };
+  try {
+    if (m.novo) { const { novo, ...x } = m; await G.put(mkey(d, m.id), nota({ ...x, ...dados }, m.id, 'entrou pelo link do grupo'), { onlyIfNew: true }); }
+    else await G.change(mkey(d, m.id), x => { if (!x || x.uid || x.gone) throw new Err(409, 'Alguém já entrou nesse lugar.'); return nota({ ...x, ...dados }, m.id, 'entrou pelo link do grupo'); });
+  } catch (e) { await C.change(mem, x => ({ ...x, left: Date.now() })); throw e; }
+  if (!m.novo) await live().delete(`${gid}/a/${m.id}`); // o convite individual morre junto
+}
 async function entraNoGrupo(ctx, u, gid, inv) {
   const d = await load(gid), m = porConvite(d, inv); if (!m) throw new Err(404, `Esse convite não vale mais. Peça outro para quem administra o grupo.`);
   if (ativos(d).some(x => x.uid === u.id)) bad(`Você já está nesse grupo como ${ativos(d).find(x => x.uid === u.id).name}.`);
@@ -136,20 +197,20 @@ async function entraNoGrupo(ctx, u, gid, inv) {
   await C.put(`mem/${u.id}/${gid}`, { mid: m.id, at: Date.now() });
 }
 const meusGrupos = async u => (await Promise.all((await K.grupos(u.id)).map(async g => { const d = await readGroup(g.gid); return d && { id: g.gid, name: d.meta.name, closed: !!d.meta.closed, people: ativos(d).length, bal: balances(d.members.map(m => m.id), d.entries)[g.mid]?.bal || 0 }; }))).filter(Boolean).sort((a, b) => a.closed - b.closed || a.name.localeCompare(b.name));
-const euTudo = async u => ({ user: K.publico(u), groups: await meusGrupos(u) });
+const euTudo = async u => ({ user: K.publico(u), groups: await meusGrupos(u), ...publicoP(await cobrando()) });
 
 // ---------- administração do app: conta, acesso e números. Não mostra gasto de grupo nenhum.
 async function painelAdm() {
-  const [accs, mems, sess, logs, grps, c] = await Promise.all([lerTodos(contas, await listar(contas, 'acc/')), lerTodos(contas, await listar(contas, 'mem/')), lerTodos(contas, await listar(contas, 'sess/')), listar(contas, 'log/'), listar(live, ''), K.cfg()]);
+  const [accs, mems, sess, logs, grps, c] = await Promise.all([lerTodos(contas, await listar(contas, 'acc/')), lerTodos(contas, await listar(contas, 'mem/')), lerTodos(contas, await listar(contas, 'sess/')), listar(contas, 'log/'), listar(live, ''), K.cfg()]), P = await cobrando();
   const n = Date.now(), por = {}, gs = {};
   for (const [k, m] of mems) if (!m.left) (por[k.split('/')[1]] ||= { g: 0, d: 0, seen: 0 }).g++;
   for (const [k, s] of sess) if (s.exp > n) { const p = por[k.split('/')[1]] ||= { g: 0, d: 0, seen: 0 }; p.d++; p.seen = Math.max(p.seen, s.seen); }
   for (const k of grps) { const [g, t] = k.split('/'), o = gs[g] ||= { people: 0, entries: 0 }; if (t === 'm') o.people++; if (t === 'e') o.entries++; }
   const metas = await lerTodos(live, Object.keys(gs).map(g => g + '/meta'));
   return {
-    open: c.open, now: n,
+    open: c.open, plan: P, now: n,
     users: accs.map(([, u]) => u).filter(u => !u.deleted).map(u => ({ id: u.id, name: u.name, about: u.about, email: u.email, role: u.role, blocked: !!u.blocked, pede: u.pede || null, at: u.at, groups: por[u.id]?.g || 0, devices: por[u.id]?.d || 0, seen: por[u.id]?.seen || null })).sort((a, b) => (b.seen || b.at) - (a.seen || a.at)),
-    groups: metas.map(([k, m]) => ({ id: m.id, name: m.name, at: m.at, closed: !!m.closed, ...gs[m.id] })).sort((a, b) => b.at - a.at),
+    groups: metas.map(([k, m]) => ({ id: m.id, name: m.name, at: m.at, closed: !!m.closed, plano: plano(m, P).nome, antigo: !!P.on && m.at < P.on, ate: m.ate || null, pede: m.pede || null, ...gs[m.id] })).sort((a, b) => b.at - a.at),
     events: (await lerTodos(contas, logs.sort().slice(0, 150))).map(([, e]) => e),
   };
 }
@@ -173,13 +234,15 @@ async function handle(req, ctx) {
   if (!post && req.method !== 'GET') throw new Err(405, 'Método não aceito.');
   let b = {};
   if (post) {
-    mesmaOrigem(req, url);
+    mesmaOrigem(req, url); if (+(req.headers.get('content-length') || 0) > 2_100_000) throw new Err(413, 'Conteúdo grande demais.');
     if (p[2] !== 'photo') { if (!CHAVE_JSON(req)) bad('Formato inválido.'); const raw = await req.text(); if (raw.length > 100_000) bad('Conteúdo grande demais.'); try { b = JSON.parse(raw); } catch { bad('Formato inválido.'); } if (!b || typeof b !== 'object' || Array.isArray(b)) bad('Formato inválido.'); }
   }
+  // o site público pergunta isto; fica em cache para não gastar função a cada visita
+  if (rota === 'precos' && !post) { const { resp, ...x } = publicoP(await cobrando()); return json({ open: (await K.cfg()).open, ...x }, 200, { 'cache-control': 'public, max-age=300', 'netlify-cdn-cache-control': 'public, s-maxage=600' }); }
   const u = await K.quem(req);
 
   // ----- entrar e criar conta
-  if (rota === 'me' && !post) { if (u) return json(await euTudo(u)); const c = await K.cfg(); return json({ anon: true, setup: c.setup, open: c.open }); }
+  if (rota === 'me' && !post) { if (u) return json(await euTudo(u)); const c = await K.cfg(); return json({ anon: true, setup: c.setup, open: c.open, ...publicoP(await cobrando()) }); }
   if (rota === 'auth/setup' && post) { const n = await K.primeiroAdm(ctx, b); return json({ ...await euTudo(n), code: await K.novoCodigo(ctx, n) }, 201, await K.sessao(ctx, n)); }
   if (rota === 'auth/login' && post) { const n = await K.entra(ctx, b); if (u) await contas().delete(u.key); return json(await euTudo(n), 200, await K.sessao(ctx, n)); }
   if (rota === 'auth/ask' && post) { await K.pedeAcesso(ctx, b.email); return json({ ok: true }); }
@@ -189,19 +252,25 @@ async function handle(req, ctx) {
     const n = await K.usaLink(ctx, b.token, b.password); return json(await euTudo(n), 200, await K.sessao(ctx, n));
   }
   if (rota === 'auth/signup' && post) {
-    await K.limite('criar-' + ctx.ip, 40, 60 * MIN);
-    if (b.inv) { if (!porConvite(await load(String(b.gid || '')), b.inv)) throw new Err(404, 'Esse convite não vale mais. Peça outro para quem administra o grupo.'); }
+    // no evento, todo mundo cria conta no mesmo wi-fi: com link válido o limite é por grupo, não por endereço
+    if (b.link) { if (!porLink(await load(String(b.gid || '')), b.link)) throw new Err(404, 'Esse link não vale mais. Peça outro no grupo.'); await K.limite('criarg-' + b.gid, 600, 60 * MIN, undefined, 20); }
+    else await K.limite('criar-' + ctx.ip, 40, 60 * MIN);
+    if (b.link) { /* conferido acima */ } else if (b.inv) { if (!porConvite(await load(String(b.gid || '')), b.inv)) throw new Err(404, 'Esse convite não vale mais. Peça outro para quem administra o grupo.'); }
     else if (!(await K.cfg()).open) throw new Err(403, 'O cadastro é só por convite.');
-    const n = await K.criaConta(ctx, b); if (b.inv) await entraNoGrupo(ctx, n, b.gid, b.inv);
+    const n = await K.criaConta(ctx, b); if (b.inv && !b.link) await entraNoGrupo(ctx, n, b.gid, b.inv);
     return json(await euTudo(n), 201, await K.sessao(ctx, n));
   }
 
   // ----- quem chega num grupo sem ser dele
   if (p[0] === 'g' && !p[2] && !post) {
-    const inv = url.searchParams.get('inv'), d = await load(p[1]).catch(e => { if (e.status === 404 && !u) return null; throw e; }), m = u && d && ativos(d).find(x => x.uid === u.id);
-    if (m) { if (!inv && url.searchParams.get('v') === d.v) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } }); return json(view(d, m.id, u)); }
+    const inv = url.searchParams.get('inv'), lk = url.searchParams.get('link'); if (inv || lk) await K.limite('conv-' + ctx.ip, 1600, 60 * MIN, undefined, 20); const d = await load(p[1]).catch(e => { if (e.status === 404 && !u) return null; throw e; }), m = u && d && ativos(d).find(x => x.uid === u.id);
+    if (m) { if (!inv && !lk && url.searchParams.get('v') === d.v) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } }); return json(view(d, m.id, u, await cobrando())); }
+    const l = d && porLink(d, lk);
+    // link do grupo: sem conta, só o nome do grupo. Os nomes de quem falta entrar só para quem já entrou na própria conta.
+    if (l) { const p = u && d.ped.find(x => x.uid === u.id); return json({ locked: true, user: u ? { name: u.name, email: u.email } : null, name: d.meta.name, link: { aprova: l.aprova, adm: nome(d, d.meta.admin) }, ...(u && { nomes: ativos(d).filter(x => !x.uid).map(x => ({ id: x.id, name: x.name, color: x.color })), pedido: p ? { name: p.mid ? nome(d, p.mid) : p.name } : null }) }); }
+    if (u && d && !inv && d.ped.some(x => x.uid === u.id)) { const p = d.ped.find(x => x.uid === u.id); return json({ locked: true, user: { name: u.name, email: u.email }, name: d.meta.name, link: { aprova: true, adm: nome(d, d.meta.admin) }, nomes: [], pedido: { name: p.mid ? nome(d, p.mid) : p.name } }); }
     const w = d && porConvite(d, inv); // sem convite válido, nem o nome do grupo aparece
-    return json({ locked: true, user: u ? { name: u.name, email: u.email } : null, badInv: !!inv && !w, ...(w && { name: d.meta.name, who: { id: w.id, name: w.name, color: w.color } }) });
+    return json({ locked: true, user: u ? { name: u.name, email: u.email } : null, badInv: !!(inv || lk) && !w, ...(w && { name: d.meta.name, who: { id: w.id, name: w.name, color: w.color }, conta: resumo(d, w.id) }) });
   }
   if (!u) throw new Err(401, 'Sua sessão terminou. Entre de novo.');
 
@@ -222,7 +291,23 @@ async function handle(req, ctx) {
     K.soAdm(u); K.precisaConfirmar(u);
     if (rota === 'adm' && !post) return json(await painelAdm());
     if (rota !== 'adm/op' || !post) naoAchei();
-    if (b.op === 'cfg.open') { await C.change('cfg', c => ({ ...c, open: b.on === true })); await K.evento(ctx, 'adm', b.on === true ? 'abriu o cadastro para qualquer pessoa' : 'fechou o cadastro, só por convite', u); return json({ ok: true, ...await painelAdm() }); }
+    if (b.op === 'cfg.open') { if (b.on === true && !(await cobrando()).nome) bad('Antes de abrir, preencha o responsável na aba Planos. A lei pede um contato para os dados das pessoas.'); await C.change('cfg', c => ({ ...c, open: b.on === true })); await K.evento(ctx, 'adm', b.on === true ? 'abriu o cadastro para qualquer pessoa' : 'fechou o cadastro, só por convite', u); return json({ ok: true, ...await painelAdm() }); }
+    if (b.op === 'cfg.plan') {
+      const n = (v, min, max, q) => { if (!Number.isInteger(v) || v < min || v > max) bad(`${q}: use um número de ${min} a ${max}.`); return v; }, din = (v, q) => { if (!Number.isInteger(v) || v < 100 || v > 100000) bad(`${q}: use um valor de R$ 1,00 a R$ 1.000,00.`); return v; };
+      const x = b.plan || {}, r = { avulso: din(x.avulso, 'Preço por viagem'), anual: din(x.anual, 'Preço do ano'), evento: din(x.evento, 'Preço do evento'), gente: n(x.gente, 5, 60, 'Pessoas nos passes normais'), gentee: n(x.gentee, 10, 100, 'Pessoas no Evento'), dias: n(x.dias, 7, 300, 'Duração'), pessoas: n(x.pessoas, 2, 25, 'Pessoas'), gastos: n(x.gastos, 5, 3000, 'Gastos'), gastosg: n(x.gastosg, 3, 3000, 'Gastos do grupo maior'), fotos: n(x.fotos, 0, 1000, 'Fotos'), grupos: n(x.grupos, 1, 30, 'Grupos') };
+      if (r.anual <= r.avulso) bad('O passe do ano precisa custar mais que o da viagem.'); if (r.evento <= r.avulso || r.gentee <= r.gente) bad('O Evento precisa custar mais e caber mais gente que o passe da viagem.');
+      r.nome = String(x.nome || '').trim() ? texto(x.nome, 'conta') : ''; r.email = String(x.email || '').trim() ? K.email(x.email) : ''; if (!r.nome !== !r.email) bad('Preencha o nome e o e-mail do responsável.');
+      r.zap = ''; if (String(x.zap || '').trim()) { r.zap = normalizePix('tel', x.zap) || ''; if (!r.zap) bad('Esse WhatsApp não parece certo. Use DDD e número.'); }
+      r.pix = null; if (String(x.chave || '').trim()) { const key = normalizePix(x.tipo, x.chave); if (!key) bad('Essa chave Pix não parece válida.'); r.pix = { type: x.tipo, key, name: texto(x.titular, 'conta') }; }
+      if (x.on === true && (!r.pix || !r.nome)) bad('Para ligar a cobrança, preencha a chave Pix e o responsável.');
+      await C.change('cfg', c => ({ ...c, plan: { ...r, on: x.on === true ? c.plan?.on || Date.now() : null } })); await K.evento(ctx, 'adm', 'mudou preços, limites ou cobrança', u); return json({ ok: true, ...await painelAdm() });
+    }
+    if (b.op === 'group.plan') { // libera por um período, renova ou recusa o pedido
+      if (!/^[a-z2-9]{16}$/.test(b.id || '')) naoAchei(); const P = await cobrando(), n = Date.now(); if (!['avulso', 'anual', 'evento', 'medida', 'nao', 'tira'].includes(b.k)) bad('Plano inválido.');
+      if (b.k === 'medida' && (!Number.isInteger(b.pessoas) || b.pessoas < 2 || b.pessoas > 300 || !Number.isInteger(b.dias) || b.dias < 1 || b.dias > 730)) bad('Use de 2 a 300 pessoas e de 1 a 730 dias.');
+      let ok; await G.change(b.id + '/meta', m => { if (!m) naoAchei(); ok = b.t === undefined || m.pede?.t === b.t; return ok ? b.k === 'nao' ? { ...m, pede: null, ate: m.pede?.base || null, nivel: m.pede?.nivel || null } : b.k === 'tira' ? { ...m, ate: null } : { ...m, pede: null, prov: null, ...(b.k === 'medida' && { teto: b.pessoas }), nivel: subir(m.pede ? { ate: m.pede.base, nivel: m.pede.nivel } : m, b.k), ...(m.pede && { por: m.pede.by }), ate: Math.max(n, m.pede ? m.pede.base : m.ate || 0) + (b.k === 'medida' ? b.dias : b.k === 'anual' ? 365 : b.k === 'evento' ? Math.max(120, P.dias) : P.dias) * DIA } : null; }); if (!ok) throw new Err(409, 'Esse pedido já foi resolvido.');
+      await K.evento(ctx, 'adm', b.k === 'nao' ? 'recusou um pedido de plano' : b.k === 'tira' ? 'tirou o plano completo de um grupo' : 'liberou o plano completo de um grupo', u); return json({ ok: true, ...await painelAdm() });
+    }
     if (b.op === 'verify') { const r = { entries: 0, versions: 0, restored: 0 }; for (const g of ['contas', ...new Set((await listar(live, '')).map(k => k.split('/')[0]))]) { const x = await repair(g); for (const k in r) r[k] += x[k]; } return json({ check: r, ...await painelAdm() }); }
     if (!Object.hasOwn(adm, b.op)) bad('Ação desconhecida.');
     const a = /^[a-z2-9]{10}$/.test(b.id || '') ? await C.get('acc/' + b.id) : null; if (!a || a.deleted) bad('Essa conta não existe mais.');
@@ -234,7 +319,11 @@ async function handle(req, ctx) {
   if (rota === 'groups' && post) {
     if ((await K.grupos(u.id)).length >= 30) bad('O limite é de 30 grupos por conta.'); await K.limite('grupos-' + u.id, 10, DIA);
     const gid = rid(16), t = Date.now(), d = { meta: { id: gid, name: texto(b.name, 'grupo'), at: t, log: [] }, members: [] };
-    if (!Array.isArray(b.members) || b.members.length > 59) bad('Lista de pessoas inválida.');
+    if (!Array.isArray(b.members) || b.members.length > 99) bad('Lista de pessoas inválida.');
+    if (b.tipo !== undefined && !['role', 'viagem', 'casa'].includes(b.tipo)) bad('Tipo de grupo inválido.'); if (b.tipo) d.meta.tipo = b.tipo;
+    if (b.tipo === 'viagem' && (b.ini || b.fim)) { d.meta.ini = data(b.ini); d.meta.fim = data(b.fim); if (d.meta.fim < d.meta.ini) bad('A volta não pode ser antes da ida.'); }
+    const P = await cobrando(), cabe = plano(d.meta, P).pessoas; if (b.members.length + 1 > cabe) bad(`Dá para começar com até ${cabe} pessoas. ${P.on ? 'Crie o grupo e libere o passe Evento para chamar mais gente.' : ''}`);
+    if (P.on) { const ms = await Promise.all((await K.grupos(u.id)).map(async g => { const m = await G.get(g.gid + '/meta'); return m && m.admin === g.mid && !m.closed && !livreDeLimite(m, P); })); if (ms.filter(Boolean).length >= P.grupos) bad(`O plano grátis vai até ${P.grupos} grupos abertos por pessoa. Encerre um ou libere o completo em um deles.`); }
     for (const [i, n] of [b.me || u.name.split(' ')[0], ...b.members].entries()) d.members.push({ id: rid(6), name: livre(d, n), color: i % CORES, pix: null, uid: null, at: t + i });
     const me = d.members[0]; Object.assign(me, { uid: u.id, pix: u.pix || null, pixAt: u.pixAt || null }); d.meta.admin = me.id;
     await Promise.all(d.members.flatMap((m, i) => [G.put(`${gid}/m/${m.id}`, m), i && G.put(`${gid}/a/${m.id}`, convite())]));
@@ -243,31 +332,42 @@ async function handle(req, ctx) {
   }
   if (p[0] !== 'g') naoAchei();
   const gid = p[1];
-  if (p[2] === 'join' && post) { await K.limite('entrar-' + u.id, 20, 60 * MIN); await entraNoGrupo(ctx, u, gid, b.inv); const d = await load(gid); return json(view(d, ativos(d).find(m => m.uid === u.id).id, u)); }
+  if (p[2] === 'join' && post) { await K.limite('entrar-' + u.id, 20, 60 * MIN); await entraNoGrupo(ctx, u, gid, b.inv); const d = await load(gid); return json(view(d, ativos(d).find(m => m.uid === u.id).id, u, await cobrando())); }
+  if (p[2] === 'pedir' && post) {
+    await K.limite('pedir-' + u.id, 15, DIA, 'Você já pediu várias vezes hoje. Fale com quem administra o grupo.'); const d = await load(gid), l = porLink(d, b.link); if (!l) throw new Err(404, 'Esse link não vale mais. Peça outro no grupo.');
+    if (ativos(d).some(m => m.uid === u.id)) bad('Você já está nesse grupo.'); const lim = plano(d.meta, await cobrando());
+    const q = b.mid ? { mid: member(d, b.mid).id, name: null } : { mid: null, name: livre(d, b.name) }; if (q.mid && d.members.find(m => m.id === q.mid).uid) bad('Alguém já entrou com esse nome.');
+    // assumir um nome que já tem conta aberta sempre passa por quem administra, mesmo com aprovação desligada
+    if (!l.aprova && !q.mid) { await poe(d, u, q, lim); const n = await load(gid); return json(view(n, ativos(n).find(m => m.uid === u.id).id, u, await cobrando())); }
+    if (d.ped.length >= 100 && !d.ped.some(x => x.uid === u.id)) bad('Tem muito pedido esperando. Fale com quem administra o grupo.');
+    await G.put(`${gid}/p/${u.id}`, { uid: u.id, ...q, conta: u.name, about: u.about, at: Date.now() }); return json({ pedido: true });
+  }
   // daqui para baixo, só quem é do grupo. Para os outros é como se ele não existisse.
   const d = await load(gid), me = ativos(d).find(m => m.uid === u.id)?.id; if (!me) naoAchei();
   if (p[2] === 'photo') {
     const key = `${gid}/${uid(p[3])}`;
     if (!post) { const x = await leFoto(key); if (!x) naoAchei(); return new Response(x, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } }); }
+    { const lim = plano(d.meta, await cobrando()); if (usoDe(d).fotos >= lim.fotos) (lim.nome === 'gratis' ? semPlano : bad)(`Este grupo já usou as ${lim.fotos} fotos do plano.${lim.nome === 'gratis' ? VEJA : ''}`); }
     await K.limite('foto-' + u.id, 80, DIA, 'Você já mandou muitas fotos hoje.');
     const x = await req.arrayBuffer(), h = new Uint8Array(x, 0, Math.min(3, x.byteLength)); if (x.byteLength > 2_000_000) bad('A foto ficou grande demais.'); if (h[0] !== 0xff || h[1] !== 0xd8 || h[2] !== 0xff) bad('Envie uma foto.');
     await guardaFoto(key, x); return json({ ok: true });
   }
-  if (p[2] === 'backup' && !post) return json({ ...view(d, me, u), exportedAt: new Date().toISOString() });
-  if (p[2] === 'verify' && post) { await K.limite('conferir-' + u.id, 20, 60 * MIN); const r = await repair(gid); return json({ ...view(await load(gid), me, u), check: r }); }
+  if (p[2] === 'backup' && !post) return json({ ...view(d, me, u, await cobrando()), exportedAt: new Date().toISOString() });
+  if (p[2] === 'verify' && post) { await K.limite('conferir-' + u.id, 20, 60 * MIN); const r = await repair(gid); return json({ ...view(await load(gid), me, u, await cobrando()), check: r }); }
   if (p[2] === 'op' && post) {
     if (!Object.hasOwn(ops, b.op)) bad('Ação desconhecida.'); if (COM_SENHA.has(b.op)) K.precisaConfirmar(u);
-    await ops[b.op](d, me, b); if (b.op === 'member.leave') return json({ left: true });
-    return json(view(await load(gid), me, u));
+    await K.limite('op-' + u.id, 600, 10 * MIN, 'Muita coisa em pouco tempo. Espere alguns minutos.'); const cobra = await cobrando();
+    const extra = await ops[b.op](d, me, b, plano(d.meta, cobra, ativos(d).length)); if (b.op === 'member.leave') return json({ left: true });
+    return json({ ...view(await load(gid), me, u, cobra), ...(extra?.fora && { fora: extra.fora }) });
   }
   naoAchei();
 }
 
 export default async (req, context) => {
-  try { return await handle(req, { req, ip: context?.ip || 'x', url: new URL(req.url) }); }
+  try { return await handle(req, { req, ip: K.rede(context?.ip), url: new URL(req.url) }); }
   catch (e) {
     if (e instanceof Err) return json({ error: e.message, code: e.code }, e.status);
     console.error(e); return json({ error: 'O servidor falhou ao salvar. Tente de novo em instantes.' }, 500);
   }
 };
-export const config = { path: '/api/*', rateLimit: { windowLimit: 300, windowSize: 60, aggregateBy: ['ip', 'domain'] } };
+export const config = { path: '/api/*', rateLimit: { windowLimit: 1200, windowSize: 60, aggregateBy: ['ip', 'domain'] } };

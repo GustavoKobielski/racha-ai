@@ -1,17 +1,16 @@
 [build]
   publish = "public"
-  command = "echo ok"
+  command = "node scripts/site.mjs"
 [functions]
   directory = "netlify/functions"
   node_bundler = "esbuild"
 [[redirects]]
   from = "/g/*"
-  to = "/index.html"
+  to = "/app.html"
   status = 200
 [[headers]]
   for = "/*"
   [headers.values]
-    X-Robots-Tag = "noindex, nofollow"
     X-Frame-Options = "DENY"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "no-referrer"
@@ -21,6 +20,11 @@
     Cross-Origin-Opener-Policy = "same-origin"
     Cross-Origin-Resource-Policy = "same-origin"
     Cache-Control = "public, max-age=0, must-revalidate"
+# Grupo é particular: nunca aparece no Google
+[[headers]]
+  for = "/g/*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
 # A imagem de prévia do WhatsApp precisa abrir de fora
 [[headers]]
   for = "/capa.png"

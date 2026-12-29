@@ -6,7 +6,7 @@ const loja = name => () => getStore({ name, consistency: 'strong' });
 
 // Um registro por coisa. Duas pessoas lançando ao mesmo tempo escrevem em registros
 // diferentes, então nada se sobrescreve.
-//   racha:        {grupo}/meta, {grupo}/m/{pessoa}, {grupo}/a/{convite}, {grupo}/e/{lançamento}
+//   racha:        {grupo}/meta, {grupo}/m/{pessoa}, {grupo}/a/{convite ou link}, {grupo}/p/{pedido para entrar}, {grupo}/e/{lançamento}
 //   racha-contas: cfg, acc/{conta}, mail/{hash}, sess/{conta}/{hash}, mem/{conta}/{grupo}, link/{hash}, lim/{hash}, log/{quando}
 export const live = loja('racha');
 export const contas = loja('racha-contas');
@@ -39,7 +39,7 @@ function cofre(st, prefixo, copia) {
   return { put, change, get };
 }
 // Convite, sessão e link de senha não vão para o backup.
-export const G = cofre(live, '', (k, o) => k.split('/')[1] === 'a' ? null : o);
+export const G = cofre(live, '', (k, o) => ['a', 'p'].includes(k.split('/')[1]) ? null : o);
 export const C = cofre(contas, 'contas/', (k, o) => /^(acc|mem|cfg)/.test(k) ? o : null);
 
 export async function listar(st, prefix) { return (await st().list({ prefix })).blobs.map(b => b.key); }
@@ -62,13 +62,13 @@ export async function readGroup(gid) {
   const all = [];
   for (let i = 0; i < blobs.length; i += 40) all.push(...await Promise.all(blobs.slice(i, i + 40).map(read)));
   if (cache.size > 5000) cache.clear();
-  const d = { meta: null, members: [], entries: [], inv: {} };
+  const d = { meta: null, members: [], entries: [], inv: {}, ped: [] };
   for (const [key, o] of all) {
     const [, t, id] = key.split('/');
-    if (t === 'meta') d.meta = o; else if (t === 'm') d.members.push(o); else if (t === 'e') d.entries.push(o); else if (t === 'a') d.inv[id] = o;
+    if (t === 'meta') d.meta = o; else if (t === 'm') d.members.push(o); else if (t === 'e') d.entries.push(o); else if (t === 'a') d.inv[id] = o; else if (t === 'p') d.ped.push(o);
   }
   d.members.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1)); d.entries.sort((a, b) => a.at - b.at);
-  d.v = createHash('sha1').update(JSON.stringify([d.meta, d.members, d.entries, d.inv])).digest('hex').slice(0, 16);
+  d.v = createHash('sha1').update(JSON.stringify([d.meta, d.members, d.entries, d.inv, d.ped])).digest('hex').slice(0, 16);
   return d;
 }
 

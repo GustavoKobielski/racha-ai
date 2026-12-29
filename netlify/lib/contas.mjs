@@ -1,6 +1,6 @@
 import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { Err, C, G, contas, listar, lerTodos, apagaCopias } from './store.mjs';
+import { Err, C, G, contas, saved, listar, lerTodos, apagaCopias } from './store.mjs';
 import { problema, problemaEmail, problemaSenha, arruma, REGRA } from '../../public/texto.js';
 import { normalizePix } from '../../public/calc.js';
 
@@ -29,7 +29,9 @@ export const email = v => { v = String(v ?? '').trim().toLowerCase(); const p = 
 const ekey = m => 'mail/' + sha(m);
 
 // ---- limites. Conta a tentativa ANTES de conferir, então disparar várias juntas não ajuda.
-export async function limite(nome, max, janela, msg = 'Muitas tentativas. Espere alguns minutos.') {
+// `partes` espalha o contador: numa festa, 60 pessoas no mesmo wi-fi não brigam pelo mesmo registro.
+export async function limite(nome, max, janela, msg = 'Muitas tentativas. Espere alguns minutos.', partes = 1) {
+  if (partes > 1) { nome += '#' + Math.floor(Math.random() * partes); max = Math.ceil(max / partes); }
   let passou; await C.change('lim/' + sha(nome).slice(0, 32), o => { const n = Date.now(); if (!o || o.exp < n) o = { n: 0, exp: n + janela }; passou = o.n >= max; return passou ? null : { ...o, n: o.n + 1 }; });
   if (passou) throw new Err(429, msg);
 }
@@ -38,6 +40,8 @@ const zera = nome => contas().delete('lim/' + sha(nome).slice(0, 32));
 
 // ---- registro de segurança (o endereço de internet é guardado pela metade)
 const aparelho = req => { const u = req.headers.get('user-agent') || ''; return /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android' : /Macintosh/.test(u) ? 'Mac' : /Windows/.test(u) ? 'Windows' : 'Outro aparelho'; };
+// IPv6: uma casa recebe trilhões de endereços, então o limite vale para a rede (/64), não para o endereço
+export const rede = ip => { ip = String(ip || 'x').toLowerCase(); if (!ip.includes(':')) return ip; if (/^::ffff:\d+\./.test(ip)) return ip.slice(7); const [a, b] = ip.split('::'), x = a ? a.split(':') : [], y = b ? b.split(':') : []; const t = b === undefined ? x : [...x, ...Array(Math.max(0, 8 - x.length - y.length)).fill('0'), ...y]; return t.slice(0, 4).map(h => h.replace(/^0+(?=.)/, '')).join(':') + '::'; };
 const ipMeio = ip => String(ip || '').includes(':') ? ip.split(':').slice(0, 3).join(':') + ':…' : String(ip || '').split('.').slice(0, 2).join('.') + '.x.x';
 export const evento = (ctx, tipo, txt, u) => contas().setJSON(`log/${String(9e15 - Date.now()).padStart(16, '0')}-${rid(4)}`, { t: Date.now(), tipo, txt, uid: u?.id || null, quem: u?.name || null, de: aparelho(ctx.req), ip: ipMeio(ctx.ip) }).catch(e => console.error('log', e?.message));
 
@@ -65,7 +69,9 @@ export const soAdm = u => { if (u?.role !== 'admin') throw new Err(404, 'Endere�
 
 // ---- contas
 export const publico = u => ({ id: u.id, name: u.name, about: u.about, email: u.email, role: u.role, pix: u.pix || null, rec: !!u.rec });
-export async function cfg() { const c = await C.get('cfg'); return { open: !!c?.open, setup: !c?.admin || !await contas().getMetadata('acc/' + c.admin), c }; }
+// Se o registro do administrador sumir mas existir cópia no backup, o "primeiro acesso" continua fechado:
+// senão, numa falha dos dados, o primeiro estranho a abrir o site viraria administrador.
+export async function cfg() { const c = await C.get('cfg'), tem = c?.admin && (await contas().getMetadata('acc/' + c.admin) || (await listar(saved, `contas/acc/${c.admin}/`)).length); return { open: !!c?.open, setup: !tem, c }; }
 export async function criaConta(ctx, b, role = 'user', id = rid(10)) {
   const name = texto(b.name, 'conta'), about = texto(b.about, 'sobre'), mail = email(b.email), pw = await senhaNova(b.password, { email: mail, nome: name }), u = { id, email: mail, name, about, role, pix: null, at: Date.now(), pw };
   if (!await C.put(ekey(mail), { uid: id }, { onlyIfNew: true })) bad('Esse e-mail já tem conta. Entre com ela.');
@@ -90,7 +96,7 @@ export async function primeiroAdm(ctx, b) {
 const liberado = async (ctx, u) => { if (u.blocked) { await evento(ctx, 'erro', 'tentou entrar com a conta bloqueada', u); throw new Err(403, 'Essa conta está bloqueada. Fale com quem administra o app.'); } await evento(ctx, 'entrada', 'entrou', u); return u; };
 export async function entra(ctx, b) {
   const m = String(b.email || '').trim().toLowerCase().slice(0, 254), par = `par-${m}-${ctx.ip}`;
-  await limite('ip-' + ctx.ip, 60, 10 * MIN); await limite(par, 6, 10 * MIN); await limite('alvo-' + m, 40, 60 * MIN);
+  await limite('ip-' + ctx.ip, 160, 10 * MIN, undefined, 8); await limite(par, 6, 10 * MIN); await limite('alvo-' + m, 40, 60 * MIN);
   const uid = problemaEmail(m) ? null : (await C.get(ekey(m)))?.uid, u = uid ? await C.get('acc/' + uid) : null, vale = u && !u.deleted;
   const ok = await confere(vale ? u.pw : FALSO, b.password); // mesmo tempo de resposta com e-mail que não existe
   if (!vale || !ok) { await evento(ctx, 'erro', 'errou a senha', vale ? u : null); throw new Err(401, 'E-mail ou senha errados.'); }
@@ -148,5 +154,5 @@ export async function apagaConta(ctx, u, por) {
   for (const g of gs) { const m = await G.get(g.gid + '/meta'); if (m?.admin === g.mid) bad(`${u.name} administra o grupo ${m.name}. Passe a administração desse grupo antes.`); }
   for (const g of gs) { const k = `${g.gid}/m/${g.mid}`; await apagaCopias(k + '/'); await G.change(k, m => m && nota({ ...m, uid: null, pix: null, pixAt: null }, g.mid, 'apagou a conta')); await C.change(`mem/${u.id}/${g.gid}`, x => ({ ...x, left: Date.now() })); }
   await derruba(u.id); await contas().delete(ekey(u.email)); await apagaCopias(`contas/acc/${u.id}/`);
-  await C.put('acc/' + u.id, { id: u.id, deleted: Date.now() }); await evento(ctx, 'conta', `conta ${u.email} apagada${por ? ' por ' + por.name : ''}`);
+  await C.put('acc/' + u.id, { id: u.id, deleted: Date.now() }); await evento(ctx, 'conta', `uma conta foi apagada${por ? ' por ' + por.name : ''}`);
 }

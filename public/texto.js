@@ -41,6 +41,15 @@ export function problema(valor, { min = 4, max = 60, oque = 'o nome', duas = fal
   return null;
 }
 export const arruma = limpa;
+// Lista colada de qualquer jeito (WhatsApp, notas, planilha) vira nomes: tira numeração, telefone, @ e repetidos
+export function nomesDe(txt, menos = []) {
+  const ja = new Set(menos.map(n => base(limpa(n)))), out = [];
+  for (let n of String(txt ?? '').slice(0, 6000).split(/[\n,;\t]+|\s+e\s+/i)) {
+    n = limpa(n.replace(/\+?\d[\d\s().-]{6,}\d/g, ' ').replace(/^\s*(\d{1,3}\s*[.)ºª°-]|[-–—•*·>@✅☑✔]+)\s*/u, '').replace(/[^\p{L}\p{M}\p{N} .'’()-]/gu, ' '));
+    if (!/\p{L}/u.test(n)) continue; if ([...n].length > 24) n = [...n].slice(0, 24).join('').trim(); const k = base(n); if (!ja.has(k)) { ja.add(k); out.push(n); }
+  }
+  return out;
+}
 // palavras de até 3 letras que são gasto de verdade
 export const CURTAS = new Set('gas pao gin bar cha sal mel sol luz net gel pix taxi pe uno ovo sorv bus ap kfc bk mc bbq dvd tv cd spa van trem'.split(' '));
 export const REGRA = { conta: { min: 4, max: 60, oque: 'o nome', duas: true, pessoa: true }, sobre: { min: 4, max: 120, oque: 'a descrição' }, membro: { min: 2, max: 24, oque: 'o nome', pessoa: true }, grupo: { min: 4, max: 40, oque: 'o nome do grupo', curtas: new Set(['bc', 'sc', 'rep', 'ape']) }, gasto: { min: 4, max: 60, oque: 'a descrição', curtas: CURTAS } };

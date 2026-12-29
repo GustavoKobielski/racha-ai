@@ -68,7 +68,7 @@ export function checkPayers(total, payers) {
 export function balances(ids, entries) {
   const m = Object.fromEntries(ids.map(i => [i, { paid: 0, used: 0, sent: 0, got: 0, bal: 0 }]));
   for (const e of entries) {
-    if (e.del) continue;
+    if (e.del || e.pend) continue;
     if (e.kind === 'exp') {
       const k = e.back ? -1 : 1; // devolução: dinheiro que voltou, conta ao contrário
       for (const [id, v] of Object.entries(paidBy(e))) m[id].paid += k * v;
@@ -81,7 +81,7 @@ export function balances(ids, entries) {
 
 // Quem deve para quem em um lançamento: [{from, to, total}]
 export function dividas(e) {
-  if (e.del) return [];
+  if (e.del || e.pend) return []; // pagamento que ninguém confirmou ainda não abate
   if (e.kind === 'pay') return [{ from: e.to, to: e.from, total: e.total }]; // pagar abate a dívida
   const n = { ...paidBy(e) }; for (const [i, v] of Object.entries(e.shares)) n[i] = (n[i] || 0) - v;
   const l = Object.entries(n), cred = l.filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]), deb = l.filter(x => x[1] < 0).map(([i, v]) => [i, -v]).sort((a, b) => b[1] - a[1]), out = [];

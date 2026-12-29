@@ -1,9 +1,10 @@
-import { brl, computeShares, checkPayers, paidBy, balances, acertos, entreDois, pixCode } from './calc.js';
-import { app, $, esc, store, hora, Net, api, toast, confirma, copiar, mandar, barra, formularios, cliques, estaOcupado, quando } from './base.js';
+import { brl, computeShares, checkPayers, paidBy, balances, acertos, dividas, pixCode } from './calc.js';
+import { app, bolha, janela, $, esc, store, hora, Net, api, toast, confirma, copiar, mandar, barra, formularios, cliques, estaOcupado, quando } from './base.js';
 import { casa, formEntrar, formCriar, fazLogin, lerCriar, lembra, AJUDA } from './conta.js';
 import { entende } from './rapido.js';
 import { ic } from './icons.js';
-import { problema, duvidoso, REGRA } from './texto.js';
+import { linkFala } from './legal.js';
+import { problema, duvidoso, REGRA, nomesDe } from './texto.js';
 
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const newId = () => crypto.randomUUID ? crypto.randomUUID() : [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -18,12 +19,15 @@ let S = null;            // estado que veio do servidor
 let out = gid ? store.get('racha_fila_' + gid, []) : []; // lançamentos esperando a internet
 let inv = null; // link pessoal: identifica a pessoa sem perguntar quem é
 if (gid) { const h = location.hash.match(/^#eu-([a-z2-9]{20})$/); inv = store.get('racha_inv_' + gid, null); if (h) { inv = h[1]; store.set('racha_inv_' + gid, inv); history.replaceState(null, '', location.pathname); } }
-let confereInv = !!inv;
+let lk = gid ? store.get('racha_lk_' + gid, null) : null; // link do grupo, igual para todo mundo
+if (gid) { const h = location.hash.match(/^#entrar-([a-z2-9]{20})$/); if (h) { lk = h[1]; store.set('racha_lk_' + gid, lk); history.replaceState(null, '', location.pathname); } }
+const par = () => inv ? `?inv=${inv}` : lk ? `?link=${lk}` : '';
+let confereInv = !!(inv || lk);
 let online = true, F = null, P = null, filtro = 'todos', busca = '', entrando = null;
 
 function setState(d) {
   if (!d) return; S = d; online = true;
-  if (d.locked) return; inv = null; store.set('racha_inv_' + gid, null);
+  if (d.locked) return; inv = lk = null; store.set('racha_inv_' + gid, null); store.set('racha_lk_' + gid, null);
   store.set('racha_cache_' + gid, d);
 }
 const saveOut = () => store.set('racha_fila_' + gid, out.length ? out : null);
@@ -34,14 +38,14 @@ const nm = id => id === S.me ? 'Você' : esc(M(id).name);
 function entries() {
   const l = S.entries.map(e => e);
   for (const o of out) {
-    const base = o.op === 'expense.save' ? { kind: 'exp', ...o, shares: computeShares(o.total, o.split).shares || {} } : { kind: 'pay', ...o };
+    const base = o.op === 'expense.save' ? { kind: 'exp', ...o, shares: computeShares(o.total, o.split).shares || {} } : { kind: 'pay', ...o, pend: o.from === S.me && !!M(o.to).claimed || undefined };
     const i = l.findIndex(e => e.id === o.id), e = { ...(i < 0 ? { by: S.me, at: Date.now(), rev: 0 } : l[i]), ...base, wait: true, err: o.err };
     if (i < 0) l.push(e); else if (o.baseRev != null) l[i] = e;
   }
   return l;
 }
 const vivos = () => entries().filter(e => !e.del);
-const conta = () => { const l = entries(); return { b: balances(S.members.map(m => m.id), l), t: acertos(l) }; };
+let ultC = null; const conta = () => { const k = S; if (!out.length && ultC?.k === k) return ultC.r; const l = entries(), r = { b: balances(S.members.map(m => m.id), l), t: acertos(l) }; ultC = out.length ? null : { k, r }; return r; };
 // quanto `b` deve para `a` (negativo: `a` é quem deve)
 const entre = (t, a, b) => t.reduce((s, x) => s + (x.from === b && x.to === a ? x.total : x.from === a && x.to === b ? -x.total : 0), 0);
 const val = e => e.back ? -e.total : e.total, parte = (e, id) => (e.back ? -1 : 1) * (e.shares?.[id] || 0);
@@ -67,9 +71,9 @@ function flush() { return flushing ||= (async () => {
   await null; // sem isto, com a fila vazia o finally roda antes da atribuição e a fila trava
   try {
     for (const o of [...out]) {
-      if (o.err) continue; const { err, foto, ...op } = o;
+      if (o.err) continue; const { err, cod, foto, ...op } = o;
       try { if (foto) await mandaFoto(op.photo, foto); setState(await api(`g/${gid}/op`, op)); out = out.filter(x => x !== o); saveOut(); }
-      catch (e) { if (e instanceof Net) { online = false; return; } if (e.status === 401 || e.status === 404) { await refresh(true); return; } if (e.status === 429) return; o.err = e.message; saveOut(); }
+      catch (e) { if (e instanceof Net) { online = false; return; } if (e.status === 401 || e.status === 404) { await refresh(true); return; } if (e.status === 429) return; o.err = e.message; o.cod = e.code; saveOut(); }
     }
   } finally { flushing = null; }
 })(); }
@@ -80,20 +84,20 @@ async function lancar(op) {
   await flush();
   const o = out.find(x => x === op);
   if (!o) return 'ok';
-  if (o.err) { out = out.filter(x => x !== o); saveOut(); throw new Error(o.err); }
+  if (o.err) { out = out.filter(x => x !== o); saveOut(); throw Object.assign(new Error(o.err), { code: o.cod }); }
   if (!guardou) { out = out.filter(x => x !== o); throw new Error('Sem internet e sem espaço no celular para guardar. Tente de novo com sinal.'); }
   return 'fila';
 }
 async function refresh(force) {
   if (!gid) return;
   try {
-    const d = await api(`g/${gid}` + (inv && (confereInv || !S || S.locked) ? `?inv=${inv}` : S && !S.locked && !force ? `?v=${S.v}` : ''));
+    const d = await api(`g/${gid}` + ((inv || lk) && (confereInv || !S || S.locked) ? par() : S && !S.locked && !force ? `?v=${S.v}` : ''));
     confereInv = false;
     const volta = !online; online = true; if (d) setState(d);
     if (out.length && !S.locked) { await flush(); render(true); } else if (d || volta) render(true);
   } catch (e) {
     if (e instanceof Net) { const muda = online; online = false; if (!S) { S = store.get('racha_cache_' + gid, null); } if (S) { if (muda) render(true); } else app.innerHTML = `<div class="casa"><h1>Sem internet</h1><p>Precisa de sinal para abrir o grupo pela primeira vez neste celular.</p><button class="btn az" data-a="recarrega">Tentar de novo</button></div>`; }
-    else app.innerHTML = `<div class="casa"><h1>${e.status === 404 ? 'Esse grupo não existe mais' : 'Não deu para abrir'}</h1><p>${e.status === 404 ? 'Confira o link ou volte para os seus grupos.' : esc(e.message)}</p><a class="btn" href="/">Meus grupos</a><button class="btn az" data-a="recarrega">Tentar de novo</button></div>`;
+    else app.innerHTML = `<div class="casa"><h1>${e.status === 404 ? 'Esse grupo não existe mais' : 'Não deu para abrir'}</h1><p>${e.status === 404 ? 'Confira o link ou volte para os seus grupos.' : esc(e.message)}</p><a class="btn" href="/app">Meus grupos</a><button class="btn az" data-a="recarrega">Tentar de novo</button></div>`;
   }
 }
 
@@ -101,6 +105,7 @@ async function refresh(force) {
 const ini = m => { const n = [...m.name.trim()], k = n[0].toUpperCase(), dup = S?.members?.some(x => x.id !== m.id && [...x.name.trim()][0].toUpperCase() === k); return esc(dup && n[1] ? k + n[1].toLowerCase() : k); };
 const av = (id, c = '') => { const m = M(id); return `<span class="av c${+m.color || 0} ${c}" aria-hidden="true">${ini(m)}</span>`; };
 const sinal = v => v > 0 ? '+' + brl(v) : v < 0 ? '−' + brl(-v) : brl(0);
+const TIPO = { role: 'Rolê', viagem: 'Viagem', casa: 'Casa' }, dm = d => d.split('-').reverse().slice(0, 2).join('/'), espera = () => vivos().filter(e => e.kind === 'pay' && e.pend);
 const cor = v => v > 0 ? 'pos' : v < 0 ? 'neg' : 'mut';
 const lista = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' e ' + a.at(-1);
 function mesa(ids, centro, fn) {
@@ -118,7 +123,7 @@ const avisos = () => {
 };
 let visto = store.get('racha_visto_' + gid, null); // novidade é o que entrou desde a última vez que a pessoa abriu
 const novo = e => { visto ??= Date.now(); return !e.wait && e.by !== S.me && e.at > visto; }; // na primeira vez nada é novidade
-const selo = e => (e.flag ? '<span class="selo ruim">Tem erro?</span>' : '') + (novo(e) ? '<span class="selo">Novo</span>' : '');
+const selo = e => (e.pend ? '<span class="selo">Falta confirmar</span>' : '') + (e.flag ? '<span class="selo ruim">Tem erro?</span>' : '') + (novo(e) ? '<span class="selo">Novo</span>' : '');
 const paraQuem = e => { const l = Object.keys(e.shares || {}), t = ativos().length; return l.length >= t && ativos().every(m => l.includes(m.id)) ? 'para todos' : l.length > 3 ? `para ${l.length} pessoas` : `para ${lista(l.sort((a, b) => (b === S.me) - (a === S.me)).map(i => i === S.me ? 'você' : esc(M(i).name)))}`; };
 const mural = (e, m) => { const eu = e.by === S.me, ex = [quando(e.at), (e.photo || e.foto) && 'com foto', e.com?.length && `${e.com.length} ${e.com.length > 1 ? 'comentários' : 'comentário'}`, e.kind === 'exp' && !paidBy(e)[e.by] && `lançado por ${eu ? 'você' : esc(M(e.by).name)}`].filter(Boolean).join(', '); return `${e.kind === 'exp' ? `<span class="peq corta">${quemPagou(e)} ${paraQuem(e)}</span>` : ''}<span class="mut peq corta">${e.wait ? 'Esperando internet' : ex}</span>`; };
 function linhaE(e, p = S.me) {
@@ -129,14 +134,16 @@ function linhaE(e, p = S.me) {
 }
 const porData = (a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : b.at - a.at;
 const porDia = l => { let u = '', h = ''; for (const e of l.sort(porData)) { if (e.date !== u) { h += (u ? '</ul>' : '') + `<h3 class="dia">${dia(e.date)}</h3><ul class="lista">`; u = e.date; } h += linhaE(e); } return h + (u ? '</ul>' : ''); };
+// quanto cada pessoa deve para você em um lançamento, calculado uma vez só (grupo grande abre rápido)
+const feito = new WeakMap(), comigo = (e, id) => { let m = feito.get(e); if (!m) { m = {}; for (const d of dividas(e)) if (d.to === S.me) m[d.from] = (m[d.from] || 0) + d.total; else if (d.from === S.me) m[d.to] = (m[d.to] || 0) - d.total; feito.set(e, m); } return m[id] || 0; };
 // cada lançamento que entra na conta entre você e a pessoa
-const itens = id => vivos().map(e => [e, entreDois(e, S.me, id)]).filter(q => q[1]).sort((a, b) => porData(a[0], b[0])).map(([e, q]) => `<li class="n"><a class="liso cresce" href="#gasto-${esc(e.id)}">${e.kind === 'pay' ? 'Acerto' : esc(e.desc)}<br><span class="mut peq">${e.kind === 'pay' ? `${nm(e.from)} pagou` : quemPagou(e)}</span></a><span class="num ${cor(q)}">${sinal(q)}</span></li>`).join('');
+const itens = id => vivos().map(e => [e, comigo(e, id)]).filter(q => q[1]).sort((a, b) => porData(a[0], b[0])).map(([e, q]) => `<li class="n"><a class="liso cresce" href="#gasto-${esc(e.id)}">${e.kind === 'pay' ? 'Acerto' : esc(e.desc)}<br><span class="mut peq">${e.kind === 'pay' ? `${nm(e.from)} pagou` : quemPagou(e)}</span></a><span class="num ${cor(q)}">${sinal(q)}</span></li>`).join('');
 function cartao(t) {
   const devo = t.from === S.me, rec = t.to === S.me, meu = devo || rec;
   const frase = devo ? `Você paga ${esc(M(t.to).name)}` : rec ? `${esc(M(t.from).name)} paga você` : `${esc(M(t.from).name)} paga ${esc(M(t.to).name)}`;
-  const zap = `Oi ${M(t.from).name}! No racha do ${S.name} falta você me passar ${brl(t.total)}. Os detalhes estão aqui: ${location.origin}/g/${gid}`;
+  const cv = M(t.from).inv, zap = `Oi ${M(t.from).name}! No racha do ${S.name} falta você me passar ${brl(t.total)}. ${cv ? 'Veja o que foi cada coisa, sem criar conta (o link é só seu, não repasse)' : 'Os detalhes estão aqui'}: ${location.origin}/g/${gid}${cv ? '#eu-' + cv : ''}`, av1 = espera().find(e => e.from === t.from && e.to === t.to);
   return `<div class="acerto"><div class="linha">${av(t.from, 'm')}<span class="cresce"><b>${frase}</b></span><span class="num ${devo ? 'neg' : rec ? 'pos' : ''}">${brl(t.total)}</span></div>
-  ${meu || admin() ? `<div class="par">${devo ? `<a class="btn az peqb" href="#pagar-${t.from}-${t.to}">${M(t.to).pix ? 'Pagar com Pix' : 'Pagar'}</a>` : `<a class="btn peqb" href="#pagar-${t.from}-${t.to}">Já foi pago</a>`}${rec ? `<a class="btn peqb" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(zap)}">Cobrar no Whats</a>` : ''}</div>` : ''}${meu && location.hash !== `#pessoa-${devo ? t.to : t.from}` ? `<details ${devo ? 'open' : ''}><summary class="txt">O que foi cada coisa</summary><ul class="contas itens">${itens(devo ? t.to : t.from)}</ul></details>` : ''}</div>`;
+  ${av1 ? `<p class="aviso">${devo ? `Você avisou que pagou ${brl(av1.total)}. Falta ${esc(M(t.to).name)} confirmar.` : rec ? `${esc(M(t.from).name)} avisou que pagou ${brl(av1.total)}. Confira no seu banco e confirme no Início.` : `Pagamento de ${brl(av1.total)} esperando ${esc(M(t.to).name)} confirmar.`}</p>` : ''}${(meu || admin()) && !(av1 && !devo) ? `<div class="par">${devo ? av1 ? `<a class="btn peqb" href="#gasto-${esc(av1.id)}">Ver o aviso</a>` : `<a class="btn az peqb" href="#pagar-${t.from}-${t.to}">${M(t.to).pix ? 'Pagar com Pix' : 'Pagar'}</a>` : `<a class="btn peqb" href="#pagar-${t.from}-${t.to}">Já foi pago</a>`}${rec ? `<a class="btn peqb" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(zap)}">Cobrar no Whats</a>` : ''}</div>` : ''}${meu && location.hash !== `#pessoa-${devo ? t.to : t.from}` ? `<details ${devo ? 'open' : ''}><summary class="txt">O que foi cada coisa</summary><ul class="contas itens">${itens(devo ? t.to : t.from)}</ul></details>` : ''}</div>`;
 }
 // ---------- telas ----------
 const dicaRapida = t => {
@@ -144,23 +151,30 @@ const dicaRapida = t => {
   const r = entende(t, ativos(), S.me, today()), n = r.who ? r.who.length : ativos().length; if (!r.total) return 'Falta o valor.';
   return `<b>${esc(r.desc || 'Sem nome')}</b>, ${brl(r.total)}, ${nm(r.payer)} pagou${r.date !== today() ? `, ${dia(r.date).toLowerCase()}` : ''}, dividido entre ${r.who && n <= 3 ? lista(r.who.map(nm)) : n}`;
 };
+// Os dois passes, com o preço por pessoa: é assim que a galera decide
+function passes() {
+  const p = S.plano, n = ativos().length; if (!p.pix) return '';
+  return `<section><h2>Um paga, todo mundo usa</h2><ul class="tem"><li>${ic('ok', 20)}Gastos à vontade</li><li>${ic('ok', 20)}Foto do recibo em cada gasto</li><li>${ic('ok', 20)}Pagamento único, não renova sozinho</li><li>${ic('ok', 20)}7 dias para desistir e receber de volta</li></ul><div class="acertos">${[...(n > p.gente ? [] : [['avulso', 'Passe da viagem', `${p.dias} dias, até ${p.gente} pessoas`], ['anual', 'Passe do ano', `12 meses, até ${p.gente} pessoas`]]), ['evento', 'Evento', `${Math.max(120, p.dias)} dias, até ${p.gentee} pessoas. Formatura, excursão, retiro`]].map(([k, t, q]) => `<div class="acerto"><div class="linha"><div class="cresce"><h2>${t}</h2><p class="mut peq">${q}</p></div><div class="fim"><span class="num" style="font-size:26px">${brl(n > 1 ? Math.ceil(p[k] / n) : p[k])}</span>${n > 1 ? `<br><span class="mut peq">por pessoa</span>` : ''}</div></div>${n > 1 ? `<p class="mut peq">${brl(p[k])} no total. Depois dá para rachar com os ${n} em um toque.</p>` : ''}<button class="btn ${k === 'avulso' ? 'am' : ''}" data-a="comprar" data-k="${k}">Liberar por ${brl(p[k])}</button></div>`).join('')}</div>${p.fala ? `<div class="acerto" style="margin-top:12px"><div class="linha"><div class="cresce"><h2>Evento gigante</h2><p class="mut peq">Mais de ${p.gentee} pessoas, ou algo sob medida</p></div><b>Sob consulta</b></div><a class="btn" target="_blank" rel="noopener" href="${esc(linkFala(p.fala))}">Falar com a gente</a></div>` : ''}<button class="txt" data-a="pedegalera">${ic('manda', 20)} Perguntar no grupo quem topa rachar</button></section>`;
+}
 const V = {
   inicio() {
     const { b, t } = conta(), v = b[S.me].bal, es = vivos();
     const cm = Object.fromEntries(S.members.map(m => [m.id, entre(t, S.me, m.id)])); // a conta de cada um com você, não com o grupo
-    const outros = ativos().filter(m => m.id !== S.me).sort((x, y) => Math.abs(cm[y.id]) - Math.abs(cm[x.id])).filter((m, i) => i < 8 || cm[m.id]);
-    const ord = S.members.filter(m => outros.includes(m)).map(m => m.id), devo = t.filter(x => x.from === S.me), rec = t.filter(x => x.to === S.me);
+    const outros0 = ativos().filter(m => m.id !== S.me).sort((x, y) => Math.abs(cm[y.id]) - Math.abs(cm[x.id])), restam = Math.max(0, outros0.length - 6), outros = outros0.length > 8 ? outros0.slice(0, 6) : outros0;
+    const ord = S.members.filter(m => outros.includes(m)).map(m => m.id), devo = t.filter(x => x.from === S.me), rec = t.filter(x => x.to === S.me), conf = espera().filter(e => e.to === S.me && !e.wait);
     const centro = !es.length ? `<h1>Mesa vazia</h1><p>Registre o primeiro gasto aqui embaixo.</p>`
       : v ? `<p>${v > 0 ? 'No total, você recebe' : 'No total, você deve'}</p><div class="val">${brl(Math.abs(v))}</div>` : `<p>${devo.length ? 'O que você deve e recebe empata' : 'Você está quite'}</p><div class="val">R$ 0,00</div>`;
     const ult = es.sort((x, y) => y.at - x.at).slice(0, 8), nv = es.filter(novo).length, er = es.filter(e => e.flag);
-    return `<section class="mar"><div class="topo"><a class="redondo" href="/" aria-label="Meus grupos">${ic('volta')}</a><h1 class="corta">${esc(S.name)}</h1><a class="redondo" href="/#conta" aria-label="Minha conta">${ic('eu')}</a></div>
-    ${mesa(ord, centro, id => `<button data-a="ir" data-h="pessoa-${id}" aria-label="Painel de ${esc(M(id).name)}, ${cm[id] > 0 ? 'te deve ' + brl(cm[id]) : cm[id] < 0 ? 'você deve ' + brl(-cm[id]) : 'quite com você'}">${av(id)}<span><span class="corta">${esc(M(id).name)}</span>${cm[id] ? `<span class="rot">${cm[id] > 0 ? 'te deve' : 'você deve'}</span><b>${brl(Math.abs(cm[id]))}</b>` : '<b>quite</b>'}</span></button>`)}</section>
+    return `<section class="mar"><div class="topo"><a class="redondo" href="/app" aria-label="Meus grupos">${ic('volta')}</a><div class="cresce"><h1 class="corta">${esc(S.name)}</h1>${S.ini ? `<p class="peq">${dm(S.ini)} a ${dm(S.fim)}</p>` : ''}</div><a class="redondo" href="/app#conta" aria-label="Minha conta">${ic('eu')}</a></div>
+    ${mesa(ord, centro, id => `<button data-a="ir" data-h="pessoa-${id}" aria-label="Painel de ${esc(M(id).name)}, ${cm[id] > 0 ? 'te deve ' + brl(cm[id]) : cm[id] < 0 ? 'você deve ' + brl(-cm[id]) : 'quite com você'}">${av(id)}<span><span class="corta">${esc(M(id).name)}</span>${cm[id] ? `<span class="rot">${cm[id] > 0 ? 'te deve' : 'você deve'}</span><b>${brl(Math.abs(cm[id]))}</b>` : '<b>quite</b>'}</span></button>`)}${outros0.length > 8 ? `<a class="btn cheio vermais" href="#galera">Ver as outras ${restam} pessoas</a>` : ''}</section>
     <main class="pag">${avisos()}${S.closed ? `<div class="aviso">${ic('ok')}<span>Grupo encerrado. Falta só acertar o que ficou.</span></div>` : ''}
+    ${(p => p?.nome === 'gratis' && !p.pede && (p.uso.gastos >= p.gastos * .7) ? `<a class="aviso liso" href="#plano"><span class="cresce">${p.uso.gastos >= p.gastos ? 'Acabaram os gastos do plano grátis.' : `Restam ${p.gastos - p.uso.gastos} gastos no plano grátis.`} <b>Ver passes</b></span>${ic('vai', 20)}</a>` : '')(S.plano)}
+    ${conf.length ? `<section><div class="cab"><h2>Caiu na sua conta?</h2></div><div class="acertos">${conf.map(e => `<div class="acerto"><div class="linha">${av(e.from, 'm')}<b class="cresce">${esc(M(e.from).name)} disse que pagou</b><span class="num pos">${brl(e.total)}</span></div><p class="mut peq">Olhe no seu banco antes de confirmar. Só depois disso a dívida some.</p>${e.flag ? '<p class="peq neg">Você avisou que não caiu.</p>' : ''}<div class="par"><button class="btn az peqb" data-a="caiu" data-id="${esc(e.id)}" data-rev="${e.rev}">Caiu, confirmar</button>${e.flag ? '' : `<button class="btn peqb" data-a="naocaiu" data-id="${esc(e.id)}">Não caiu</button>`}</div></div>`).join('')}</div></section>` : ''}
     ${devo.length ? `<section><div class="cab"><h2>Você precisa pagar</h2></div><div class="acertos">${devo.map(cartao).join('')}</div></section>` : ''}
     ${S.closed ? '' : `<form data-f="rapido" class="rapido"><label for="rap"><h2>O que você pagou?</h2></label><div class="linha"><input type="text" id="rap" maxlength="160" placeholder="cerveja 80" autocomplete="off" enterkeyhint="go"><button class="btn am" aria-label="Registrar">${ic('mais')}</button></div><p class="mut peq" id="rapd">${dicaRapida('')}</p></form>`}
     ${er.length ? `<div class="aviso erro"><span class="cresce">${er.length === 1 ? `Avisaram que tem erro em <b>${esc(er[0].desc || 'um acerto')}</b>.` : `Tem ${er.length} lançamentos marcados com erro.`}</span><a class="txt" href="#${er.length === 1 ? 'gasto-' + esc(er[0].id) : 'gastos'}">Ver</a></div>` : ''}
     ${ult.length ? `<section><div class="cab"><h2>O que a galera registrou</h2><a class="txt" href="#gastos">Ver tudo</a></div>${nv ? `<p class="mut">${nv} ${nv > 1 ? 'novidades' : 'novidade'} desde a sua última visita.</p>` : ''}<ul class="lista">${ult.map(e => linhaE(e)).join('')}</ul></section>` : ''}
-    ${rec.length ? `<section><div class="cab"><h2>Quem te deve</h2></div><div class="acertos">${rec.map(cartao).join('')}</div></section>` : es.length && !devo.length ? `<p class="vazio">Você não tem nada para acertar agora.</p>` : ''}
+    ${rec.length ? `<section><div class="cab"><h2>Quem te deve</h2></div><div class="acertos">${rec.slice(0, 5).map(cartao).join('')}</div>${rec.length > 5 ? `<a class="btn cheio" style="margin-top:12px" href="#acertos">Ver todos os ${rec.length}</a>` : ''}</section>` : es.length && !devo.length ? `<p class="vazio">Você não tem nada para acertar agora.</p>` : ''}
     <div class="par"><a class="btn" href="#pessoa-${S.me}">Meu painel</a><a class="btn" href="#ajuda">Como funciona</a></div></main>${nav('inicio')}`;
   },
   gastos() {
@@ -176,8 +190,8 @@ const V = {
     const { b, t } = conta(), pg = vivos().filter(e => e.kind === 'pay').sort(porData), soma = Object.values(b).reduce((s, x) => s + x.bal, 0);
     const meus = t.filter(x => x.from === S.me || x.to === S.me), resto = t.filter(x => !meus.includes(x));
     return `<section class="mar"><div class="topo"><h1>Acertos</h1></div><p>${t.length ? `Com ${t.length === 1 ? '1 pagamento' : t.length + ' pagamentos'} todo mundo fica quite.` : 'Todo mundo está quite.'}</p></section>
-    <main class="pag">${avisos()}${meus.length ? `<section><div class="cab"><h2>Os seus</h2></div><div class="acertos">${meus.map(cartao).join('')}</div></section>` : ''}
-    ${resto.length ? `<section><div class="cab"><h2>Do resto da galera</h2></div><div class="acertos">${resto.map(cartao).join('')}</div></section>` : ''}
+    <main class="pag">${avisos()}${meus.length ? `<section><div class="cab"><h2>Os seus</h2></div><div class="acertos">${meus.slice(0, 40).map(cartao).join('')}</div>${meus.length > 40 ? `<p class="mut" style="margin-top:12px">E mais ${meus.length - 40}. Todos estão em Galera.</p>` : ''}</section>` : ''}
+    ${resto.length ? `<section><div class="cab"><h2>Do resto da galera</h2></div><div class="acertos">${resto.slice(0, 20).map(cartao).join('')}</div>${resto.length > 20 ? `<p class="mut" style="margin-top:12px">E mais ${resto.length - 20}. Para ver os de alguém, abra a pessoa em Galera.</p>` : ''}</section>` : ''}
     ${t.length ? `<button class="btn" data-a="resumo">${ic('manda')} Mandar resumo no grupo</button>` : ''}
     <section><div class="cab"><h2>Saldo de cada um com o grupo</h2></div><ul class="contas">${ativos().slice().sort((x, y) => b[y.id].bal - b[x.id].bal).map(m => `<li style="font-weight:500;font-size:17px"><span>${nm(m.id)}</span><span class="num ${cor(b[m.id].bal)}">${sinal(b[m.id].bal)}</span></li>`).join('')}<li><span>Soma, tem que dar zero</span><span class="num">${brl(soma)}</span></li></ul></section>
     ${pg.length ? `<section><div class="cab"><h2>Pagamentos registrados</h2></div>${porDia(pg)}</section>` : ''}</main>${nav('acertos')}`;
@@ -185,9 +199,11 @@ const V = {
   galera() {
     const { b, t } = conta(), falta = ativos().filter(m => !m.claimed);
     return `<section class="mar"><div class="topo"><h1>Galera</h1><a class="redondo" href="#grupo" aria-label="Configurar grupo">${ic('ajuste')}</a></div><p>${ativos().length} pessoas em ${esc(S.name)}</p></section>
-    <main class="pag">${avisos()}${falta.length ? admin() ? `<section><h2>Falta entrar</h2><p class="mut" style="margin:4px 0 6px">Cada convite já identifica a pessoa, vale 7 dias e só funciona uma vez. Mande no privado.</p><ul class="lista">${falta.map(m => `<li class="linha" style="padding:10px 0">${av(m.id, 'm')}<b class="cresce corta">${esc(m.name)}</b><button class="btn am peqb" data-a="acesso" data-id="${m.id}">${ic('manda', 20)} Convidar</button></li>`).join('')}</ul></section>` : `<p class="mut">Ainda não ${falta.length === 1 ? 'entrou' : 'entraram'}: ${lista(falta.map(m => esc(m.name)))}. ${nm(S.admin)} manda o convite de cada um.</p>` : ''}
+    <main class="pag">${avisos()}${admin() && S.pedidos?.length ? `<section><h2 class="tit">Querem entrar</h2><div class="acertos">${S.pedidos.map(p => `<div class="acerto"><div><b>${esc(p.conta)}</b>${p.mid ? `, no lugar de <b>${esc(M(p.mid).name)}</b>` : p.name !== p.conta ? `, como <b>${esc(p.name)}</b>` : ''}<br><span class="mut peq">${esc(p.about)}, pediu ${quando(p.at)}</span></div><p class="mut peq">Aprove só se você conhece a pessoa. Ela vai ver todos os gastos.</p><div class="par"><button class="btn az peqb" data-a="pedok" data-id="${p.id}">Aprovar</button><button class="btn peqb" data-a="pedno" data-id="${p.id}">Recusar</button></div></div>`).join('')}</div></section>` : ''}
+    ${admin() ? `<section class="acerto"><h2>Link do grupo</h2>${S.link ? `<p>Um link só para todo mundo. ${S.link.aprova ? 'Você aprova cada um que entrar.' : 'Quem abrir entra direto, sem você aprovar.'} Vale até ${hora(S.link.exp).slice(0, 5)}.</p><button class="btn am" data-a="linkman">${ic('manda', 20)} Mandar no WhatsApp</button><div class="par"><button class="btn peqb" data-a="linkcop">Copiar</button><button class="btn peqb" data-a="linkqr">Mostrar QR Code</button></div><details><summary class="txt">Opções do link</summary><div class="col"><button class="btn peqb" data-a="linkon" data-ap="${S.link.aprova ? 0 : 1}">${S.link.aprova ? 'Deixar entrar sem aprovar' : 'Voltar a aprovar cada um'}</button><button class="btn peqb" data-a="linkon" data-novo="1">Trocar o link</button><button class="btn verm peqb" data-a="linkoff">Desligar o link</button></div></details>` : `<p>Mande um link só no grupo do WhatsApp. Cada um entra com a própria conta e você aprova.</p><button class="btn am" data-a="linkon">Criar link do grupo</button>`}</section>` : ''}
+    ${falta.length ? admin() ? `<section><h2>Falta entrar</h2><p class="mut" style="margin:4px 0 6px">O convite individual já mostra quanto a pessoa deve, sem criar conta. Mande só no privado: vale 7 dias e uma vez.</p><ul class="lista">${falta.map(m => `<li class="linha" style="padding:10px 0">${av(m.id, 'm')}<b class="cresce corta">${esc(m.name)}</b><button class="btn peqb" data-a="acesso" data-id="${m.id}">${ic('manda', 20)} Convidar</button></li>`).join('')}</ul></section>` : `<p class="mut">Ainda não ${falta.length === 1 ? 'entrou' : 'entraram'}: ${lista(falta.map(m => esc(m.name)))}. ${nm(S.admin)} manda o convite de cada um.</p>` : ''}
     <ul class="lista">${ativos().map(m => `<li><button class="item" data-a="ir" data-h="pessoa-${m.id}">${av(m.id)}<span class="cresce"><b class="corta">${esc(m.name)}${m.id === S.me ? ' (você)' : ''}</b><span class="mut peq">${m.id === S.admin ? 'Administra o grupo' : m.claimed ? 'Pagou ' + brl(b[m.id].paid) : 'Ainda não entrou'}</span></span>${(v => `<span class="fim">${v ? `<span class="peq mut">${m.id === S.me ? v > 0 ? 'você recebe' : 'você deve' : v > 0 ? 'te deve' : 'você deve'}</span><br><span class="num ${cor(v)}">${brl(Math.abs(v))}</span>` : '<span class="mut">quite</span>'}</span>`)(m.id === S.me ? b[m.id].bal : entre(t, S.me, m.id))}${ic('vai', 20)}</button></li>`).join('')}</ul>
-    <form data-f="addm" class="campo"><label for="nomem">Adicionar pessoa</label><div class="linha"><input type="text" id="nomem" maxlength="24" placeholder="Nome" autocomplete="off" required><button class="btn">Adicionar</button></div></form>
+    <form data-f="addm" class="campo"><label for="nomem">Adicionar pessoas</label><small>Um por linha ou com vírgula. Dá para colar uma lista.</small><textarea id="nomem" rows="3" maxlength="6000" placeholder="Bia, Léo, Rafa" autocomplete="off"></textarea><small id="prevn" aria-live="polite"></small><div class="par"><button type="button" class="btn peqb" data-a="degrupo">De outro grupo</button>${navigator.contacts?.select ? '<button type="button" class="btn peqb" data-a="contatos">Dos contatos</button>' : ''}</div><button class="btn az">Adicionar</button></form>
     <section><div class="cab"><h2>Segurança dos dados</h2></div><p class="mut" style="margin-bottom:12px">Cada lançamento é salvo no servidor com uma cópia de cada alteração. Apagar só manda para a lixeira.</p><div class="par"><button class="btn peqb" data-a="verificar">${ic('escudo')} Conferir backup</button><button class="btn peqb" data-a="exportar">${ic('baixa')} Baixar cópia</button><a class="btn peqb" href="#historico">${ic('hist')} Histórico</a></div></section></main>${nav('galera')}`;
   },
   pessoa(id) {
@@ -202,7 +218,7 @@ const V = {
     <h2>Com o grupo todo</h2>`}
     <div class="linha">${v ? av(id, 'g') : ''}<div><p class="mut">${x.bal > 0 ? 'Tem a receber' : x.bal < 0 ? 'Está devendo' : 'Está quite'}</p><div class="num ${cor(x.bal)}" style="font-size:36px;line-height:1.1;font-weight:750">${brl(Math.abs(x.bal))}</div></div></div>
     <section><h2>De onde vem esse saldo</h2><ul class="contas"><li><span>Pagou em gastos</span><span class="num">+${brl(x.paid)}</span></li><li><span>Consumiu</span><span class="num">−${brl(x.used)}</span></li>${x.sent ? `<li><span>Já pagou em acertos</span><span class="num">+${brl(x.sent)}</span></li>` : ''}${x.got ? `<li><span>Já recebeu em acertos</span><span class="num">−${brl(x.got)}</span></li>` : ''}<li><span>Saldo</span><span class="num ${cor(x.bal)}">${sinal(x.bal)}</span></li></ul></section>
-    ${seus.length ? `<section><div class="cab"><h2>${v ? 'Para ficar quite' : 'Com o resto da galera'}</h2></div><div class="acertos">${seus.map(cartao).join('')}</div></section>` : ''}
+    ${seus.length ? `<section><div class="cab"><h2>${v ? 'Para ficar quite' : 'Com o resto da galera'}</h2></div><div class="acertos">${seus.slice(0, 40).map(cartao).join('')}</div>${seus.length > 40 ? `<p class="mut" style="margin-top:12px">E mais ${seus.length - 40}.</p>` : ''}</section>` : ''}
     ${cl.length ? `<section><h2 style="margin-bottom:14px">No que gastou</h2><div class="barras">${cl.map(([c, q]) => `<div><div class="linha"><span class="cresce">${CATS[c] || 'Outros'}</span><span class="num">${brl(q)}</span></div><div class="t"><i style="width:${Math.max(2, q / mx * 100)}%"></i></div></div>`).join('')}</div></section>` : ''}
     <section><h2>Lançamentos</h2>${es.length ? `<ul class="lista">${es.map(e => linhaE(e, id)).join('')}</ul>` : '<p class="vazio">Nada lançado ainda.</p>'}</section>
     ${admin() && !v ? `<section><div class="cab"><h2>Administrar ${esc(m.name)}</h2></div><form data-f="renomeia" data-id="${id}" class="linha" style="margin-bottom:12px"><input type="text" id="ren" aria-label="Nome" maxlength="24" value="${esc(m.name)}" required><button class="btn">Renomear</button></form><div class="par">${m.claimed ? `<button class="btn peqb" data-a="passaadm" data-id="${id}">Tornar administrador</button><button class="btn peqb" data-a="desliga" data-id="${id}">Entrou a pessoa errada</button>` : `<button class="btn am peqb" data-a="acesso" data-id="${id}">Mandar convite</button>`}<button class="btn verm peqb" data-a="remover" data-id="${id}">Remover do grupo</button></div></section>` : ''}</main>`;
@@ -211,7 +227,7 @@ const V = {
     const e = entries().find(x => x.id === id); if (!e) return sumiu();
     const hs = S.log.filter(l => l.e === id), acoes = e.del ? (canEdit(e) ? `<button class="btn az" data-a="restaurar" data-id="${esc(id)}">${ic('desfaz')} Restaurar</button>` : '')
       : e.wait ? '' : S.closed && e.kind === 'exp' ? '<p class="mut peq">Grupo encerrado: os gastos não mudam mais.</p>' : canEdit(e) ? `<div class="par"><a class="btn" href="#${e.kind === 'exp' ? 'editar-' + esc(id) : `mudar-${esc(id)}`}">${ic('lapis')} Editar</a><button class="btn verm" data-a="apagar" data-id="${esc(id)}">${ic('lixo')} Apagar</button></div>` : `<p class="mut peq">Só ${nm(e.by)}, que lançou, pode mudar. Achou algo errado? Avise em Conversa.</p>`;
-    const corpo = e.kind === 'pay' ? `<div class="linha">${av(e.from)}<span class="cresce"><b>${nm(e.from)} pagou para ${e.to === S.me ? 'você' : esc(M(e.to).name)}</b></span></div>`
+    const corpo = e.kind === 'pay' ? `${e.pend ? `<p class="aviso">${e.to === S.me ? 'Confira no seu banco se caiu e confirme no Início.' : `Esperando ${esc(M(e.to).name)} confirmar que recebeu.`} Até lá, a dívida continua valendo.</p>` : ''}<div class="linha">${av(e.from)}<span class="cresce"><b>${nm(e.from)} pagou para ${e.to === S.me ? 'você' : esc(M(e.to).name)}</b></span></div>`
       : `<section><h2>${e.back ? 'Quanto volta para cada um' : 'Quem entrou e quanto'}</h2><ul class="gente">${Object.entries(e.shares).sort((a, b) => b[1] - a[1]).map(([i, v]) => `<li>${av(i, 'm')}<span class="cresce">${nm(i)}${e.split.mode === 'parts' ? ` <span class="mut peq">${e.split.parts[i]} ${e.split.parts[i] > 1 ? 'partes' : 'parte'}</span>` : ''}</span><span class="num">${brl(v)}</span></li>`).join('')}</ul></section>
       ${e.split.mode === 'items' ? `<section><h2>Itens</h2><ul class="lista">${e.split.items.map(i => `<li class="linha" style="padding:12px 0"><span class="cresce">${esc(i.name || 'Item')}<br><span class="mut peq">${lista(i.who.map(nm))}</span></span><span class="num">${brl(i.cents)}</span></li>`).join('')}${(r => r > 0 ? `<li class="linha" style="padding:12px 0"><span class="cresce">Taxa e diferença<br><span class="mut peq">na proporção do consumo</span></span><span class="num">${brl(r)}</span></li>` : '')(e.total - e.split.items.reduce((s, i) => s + i.cents, 0))}</ul></section>` : ''}`;
     return `${barra(e.kind === 'pay' ? 'Acerto' : esc(e.desc))}<main class="pag sub" style="padding-top:8px">${e.del ? `<div class="aviso erro">${ic('lixo')}<span>Na lixeira. Não conta no saldo de ninguém.</span></div>` : ''}${e.wait ? `<div class="aviso">${ic('semnet')}<span>Guardado neste celular, esperando internet.</span></div>` : ''}
@@ -220,12 +236,13 @@ const V = {
     ${!e.del && !e.wait ? `<button class="btn" data-a="avisa" data-id="${esc(id)}">${ic('manda')} Mandar no grupo do WhatsApp</button>` : ''}
     ${hs.length ? `<section><h2>Histórico</h2><ul class="lista">${hs.map(logL).join('')}</ul></section>` : ''}</main>`;
   },
-  resumo() {
-    const ex = vivos().filter(e => e.kind === 'exp'), tot = ex.reduce((s, e) => s + val(e), 0), { b } = conta(), soma = {}, ds = {};
+  resumo(ano, mm) {
+    const tds = vivos().filter(e => e.kind === 'exp'), meses = S.tipo === 'casa' ? [...new Set(tds.map(e => e.date.slice(0, 7)))].sort().reverse() : [], mes = meses.length ? ano === 'tudo' ? null : meses.includes(`${ano}-${mm}`) ? `${ano}-${mm}` : meses[0] : null;
+    const ex = tds.filter(e => !mes || e.date.startsWith(mes)), tot = ex.reduce((s, e) => s + val(e), 0), b = balances(S.members.map(m => m.id), ex), nd = new Set(ex.map(e => e.date)).size, soma = {}, ds = {};
     for (const e of ex) { soma[e.cat] = (soma[e.cat] || 0) + val(e); ds[e.date] = (ds[e.date] || 0) + val(e); }
     const barras = (l, f) => { const mx = Math.max(1, ...l.map(x => x[1])); return `<div class="barras">${l.map(([k, v]) => `<div><div class="linha"><span class="cresce">${f(k)}</span><span class="num">${brl(v)}</span></div><div class="t"><i style="width:${Math.max(0, v / mx * 100)}%"></i></div></div>`).join('')}</div>`; };
     const ord = o => Object.entries(o).sort((x, y) => y[1] - x[1]), ps = k => ativos().map(m => [m.id, b[m.id][k]]).sort((x, y) => y[1] - x[1]);
-    return `${barra('Resumo do grupo')}<main class="pag sub" style="padding-top:8px">${ex.length ? `<div><p class="mut">Total em ${ex.length} ${ex.length > 1 ? 'gastos' : 'gasto'}</p><div class="num" style="font-size:40px;line-height:1.1;font-weight:750">${brl(tot)}</div></div>
+    return `${barra('Resumo do grupo')}<main class="pag sub" style="padding-top:8px">${meses.length > 1 ? `<div class="chips ico">${meses.map(k => `<button style="padding-inline:16px" data-a="ir" data-h="resumo-${k}" aria-pressed="${mes === k}">${cap(new Date(k + '-15T12:00').toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }))}</button>`).join('')}<button style="padding-inline:16px" data-a="ir" data-h="resumo-tudo" aria-pressed="${!mes}">Tudo</button></div>` : ''}${ex.length ? `<div><p class="mut">Total em ${ex.length} ${ex.length > 1 ? 'gastos' : 'gasto'}</p><div class="num" style="font-size:40px;line-height:1.1;font-weight:750">${brl(tot)}</div>${S.tipo === 'viagem' && nd ? `<p class="mut">${brl(Math.round(tot / nd))} por dia. Por pessoa, ${brl(Math.round(tot / nd / Math.max(1, ativos().filter(m => b[m.id].used).length)))} por dia</p>` : ''}</div>
     <section><h2 class="tit">No que foi</h2>${barras(ord(soma), k => CATS[k] || 'Outros')}</section><section><h2 class="tit">Quem consumiu</h2>${barras(ps('used'), nm)}</section><section><h2 class="tit">Quem pagou as contas</h2>${barras(ps('paid'), nm)}</section><section><h2 class="tit">Por dia</h2>${barras(Object.entries(ds).sort((x, y) => x[0] < y[0] ? 1 : -1), dia)}</section>` : '<p class="vazio">Quando tiver gasto lançado, o resumo aparece aqui.</p>'}</main>`;
   },
   ajuda() {
@@ -234,20 +251,29 @@ const V = {
       ['Achou erro?', 'Abra o gasto e toque em Avisar que tem erro. Só quem lançou consegue mudar, então ninguém mexe no gasto do outro.'],
       ['Seu saldo', 'Positivo é dinheiro que você tem a receber. Negativo é o que você deve. Em Meu painel tem a conta aberta, item por item.'],
       ['Acertar no final', 'Você paga direto para quem pagou por você. Se os dois se devem, o app já desconta e mostra só a diferença. Toque na pessoa para ver item por item.'],
-      ['Pagar', 'Toque em Pagar com Pix, copie o código, pague no banco e volte para registrar. O app não movimenta dinheiro, só anota.']];
+      ['Pagar', 'Toque em Pagar com Pix, copie o código, pague no banco e volte para avisar. Quem recebe confirma que caiu, e aí a dívida some. O app não movimenta dinheiro, só anota.']];
     return `${barra('Como funciona')}<main class="pag sub" style="padding-top:8px;gap:20px">${p.map(([t, x]) => `<section><h2>${t}</h2><p style="margin-top:4px">${x}</p></section>`).join('')}<section class="acerto"><h2>Deixe na tela do celular</h2><p>${/Android/.test(navigator.userAgent) ? 'No Chrome, toque nos três pontinhos e em Adicionar à tela inicial.' : 'No Safari, toque em Compartilhar e em Adicionar à Tela de Início.'} Ele abre como um app. Vai pedir para entrar mais uma vez.</p></section><p class="mut">Nada se perde: apagar só manda para a lixeira, tudo fica no histórico e, sem internet, o gasto espera no celular até o sinal voltar.</p></main>`;
   },
   lixeira() { const l = S.entries.filter(e => e.del).sort((a, b) => b.del - a.del); return `${barra('Lixeira')}<main class="pag sub" style="padding-top:8px"><p class="mut">Nada daqui conta no saldo. Toque para ver e restaurar.</p>${l.length ? `<ul class="lista">${l.map(e => linhaE(e)).join('')}</ul>` : '<p class="vazio">Lixeira vazia.</p>'}</main>`; },
   historico() { return `${barra('Histórico')}<main class="pag sub" style="padding-top:8px"><p class="mut">Tudo o que cada um fez no grupo, do mais novo para o mais antigo.</p><ul class="lista">${S.log.map(logL).join('')}</ul></main>`; },
   grupo() {
     const m = M(S.me);
-    return `${barra('Configurar grupo')}<main class="pag sub"><form data-f="eunome" class="campo"><label for="meun">Seu nome neste grupo</label><div class="linha"><input type="text" id="meun" maxlength="24" value="${esc(m.name)}" required><button class="btn">Salvar</button></div></form>
+    return `${barra('Configurar grupo')}<main class="pag sub">${S.plano && !S.plano.antigo ? `<a class="acerto liso" href="#plano"><div class="linha"><div class="cresce"><h2>${S.plano.nome === 'gratis' ? 'Plano grátis' : 'Plano completo'}</h2><p class="mut peq">${S.plano.nome === 'gratis' ? `${S.plano.uso.gastos} de ${S.plano.gastos} gastos usados` : `Vale até ${hora(S.plano.ate).slice(0, 5)}`}</p></div>${ic('vai', 20)}</div></a>` : ''}<form data-f="eunome" class="campo"><label for="meun">Seu nome neste grupo</label><div class="linha"><input type="text" id="meun" maxlength="24" value="${esc(m.name)}" required><button class="btn">Salvar</button></div></form>
     ${admin() ? `<form data-f="grupo" class="campo"><label for="gn">Nome do grupo</label><div class="linha"><input type="text" id="gn" maxlength="40" value="${esc(S.name)}" required><button class="btn">Salvar</button></div></form>
+    <form data-f="info" class="form" style="gap:14px"><label class="campo"><span>O que é este grupo</span><select id="gtipo">${Object.entries(TIPO).map(([k, t]) => `<option value="${k}" ${S.tipo === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><div class="par" id="gdatas" ${S.tipo === 'viagem' ? '' : 'hidden'}><label class="campo"><span>Ida</span><input type="date" id="gini" value="${esc(S.ini || '')}"></label><label class="campo"><span>Volta</span><input type="date" id="gfim" value="${esc(S.fim || '')}"></label></div><button class="btn">Salvar tipo e datas</button></form>
     <section class="acerto"><h2>${S.closed ? 'Grupo encerrado' : 'Acabou o rolê?'}</h2><p>${S.closed ? 'Os gastos estão travados. Dá para reabrir quando quiser.' : 'Encerrar trava os gastos e deixa só os pagamentos, para ninguém mudar a conta depois.'}</p><button class="btn" data-a="encerra">${S.closed ? 'Reabrir grupo' : 'Encerrar grupo'}</button></section>
     <p class="mut">Para passar a administração, abra a pessoa em Galera.</p>` : `<button class="btn verm" data-a="sairg">Sair do grupo</button>`}
-    <a class="btn" href="/#conta">${ic('eu')} Minha conta e Pix</a></main>`;
+<a class="btn" href="/app#conta">${ic('eu')} Minha conta e Pix</a></main>`;
   },
-  novo() { if (!F || F.id0) F = rascunho(); return formGasto(); },
+  plano() {
+    const p = S.plano; if (!p) return sumiu(); const g = p.nome === 'gratis', u = p.uso, tenho = p.pede;
+    const uso = (t, a, m) => `<div><div class="linha"><span class="cresce">${t}</span><span class="num ${a >= m ? 'neg' : ''}">${a} de ${m}</span></div><div class="t"><i style="width:${Math.min(100, a / Math.max(1, m) * 100)}%"></i></div></div>`;
+    return `${barra(g ? 'Plano grátis' : 'Plano completo')}<main class="pag sub" style="padding-top:8px">${p.antigo ? '<p>Este grupo é de antes dos planos e tem tudo liberado, sem pagar.</p>' : g ? `<section><h2 class="tit">O que já foi usado</h2><div class="barras">${uso('Gastos', u.gastos, p.gastos)}${uso('Fotos', u.fotos, p.fotos)}</div><p class="mut" style="margin-top:12px">Chegou no limite? Ver a conta, pagar e confirmar continuam funcionando.</p></section>` : `<p>Tudo liberado até <b>${new Date(p.ate).toLocaleDateString('pt-BR')}</b>, para até ${p.pessoas} pessoas. Depois disso nada é apagado, o grupo só volta aos limites do grátis.</p>${p.por === S.me ? '<button class="btn" data-a="rachaplano">Rachar o valor do passe com a galera</button>' : ''}`}
+    ${p.antigo ? '' : p.pede ? `<p class="aviso">${g ? `Pagamento de ${brl(p.pede.v)} avisado ${quando(p.pede.t)}. Falta a gente conferir o Pix.` : `Já está liberado enquanto a gente confere o Pix de ${brl(p.pede.v)}.`}</p>` : passes()}</main>`;
+  },
+  novo() {
+    const p = S.plano; if (p?.nome === 'gratis' && p.uso.gastos >= p.gastos) return `${barra('Novo gasto')}<main class="pag sub"><div><h2 style="font-size:26px">Vocês já lançaram ${p.uso.gastos} gastos</h2><p style="margin-top:8px">É o limite do plano grátis para ${p.uso.pessoas > p.pequeno ? `grupo com mais de ${p.pequeno} pessoas` : 'um grupo'}. Libere para continuar anotando sem perder nada do que já está aqui.</p></div>${passes()}<a class="btn" href="#acertos">Só acertar o que já tem</a></main>`;
+    if (!F || F.id0) F = rascunho(); return formGasto(); },
   editar(id) { const e = S.entries.find(x => x.id === id && x.kind === 'exp' && !x.del); if (!F || F.id !== id) { if (!e) return sumiu(); F = deEntrada(e); } return formGasto(); },
   pagar(de, para) { const s = conta().t.find(x => x.from === de && x.to === para); if (!P || P.from !== de || P.to !== para || P.id0) P = { id: newId(), from: de, to: para, total: s?.total || 0, date: today() }; return formPagar(); },
   mudar(id) { const e = S.entries.find(x => x.id === id && x.kind === 'pay' && !x.del); if (!e) return sumiu(); if (!P || P.id !== id) P = { id, id0: 1, baseRev: e.rev, from: e.from, to: e.to, total: e.total, date: e.date }; return formPagar(); },
@@ -290,7 +316,7 @@ function formGasto() {
   return `${barra(F.id0 ? 'Editar gasto' : 'Novo gasto', F.id0 ? '' : '<button class="txt" data-a="limpar" style="padding-right:8px">Limpar</button>')}<main style="padding:8px 18px 0"><form class="form" data-f="gasto" autocomplete="off">
   ${F.back ? '<p class="aviso">Devolução: dinheiro que voltou para alguém e é de todos.</p>' : ''}<label class="total"><span>R$</span><input type="text" id="total" inputmode="numeric" placeholder="0,00" aria-label="Valor total" value="${din(F.total)}" autocomplete="off"></label>
   <label class="campo"><span>O que foi</span><input type="text" id="desc" maxlength="60" placeholder="${F.back ? 'Caução do apê, reembolso…' : 'Mercado, gelo, Uber…'}" value="${esc(F.desc)}" enterkeyhint="done"></label><p class="dica" id="ddesc" style="margin-top:-16px"></p>
-  <section class="form pq" id="pq"><h2>${F.back ? 'Volta para quem?' : 'Para quem é?'}</h2>${F.mode === 'equal' ? `<div class="quem gr" role="group"><button type="button" class="td" data-a="todos" aria-pressed="${todos}">${ic('galera', 22)}Todo mundo</button>${ms.map(m => `<button type="button" data-a="tog" data-id="${m.id}" aria-pressed="${!todos && F.who.includes(m.id)}">${av(m.id, 'p')}${n(m.id)}</button>`).join('')}</div><button type="button" class="txt" data-a="modo" data-k="parts">Dividir por partes, valor ou item</button>` : `<div class="seg tres" role="group">${[['parts', 'Partes'], ['exact', 'Valor'], ['items', 'Itens']].map(([k, t]) => `<button type="button" data-a="modo" data-k="${k}" aria-pressed="${F.mode === k}">${t}</button>`).join('')}</div>${corpo}<button type="button" class="txt" data-a="modo" data-k="equal">Voltar para divisão igual</button>`}</section>
+  <section class="form pq" id="pq"><h2>${F.back ? 'Volta para quem?' : 'Para quem é?'}</h2>${F.mode === 'equal' ? `${ms.length > 15 ? '<input type="search" id="achar" placeholder="Achar pessoa" aria-label="Achar pessoa">' : ''}<div class="quem gr" role="group"><button type="button" class="td" data-a="todos" aria-pressed="${todos}">${ic('galera', 22)}Todo mundo</button>${ms.map(m => `<button type="button" data-a="tog" data-id="${m.id}" aria-pressed="${!todos && F.who.includes(m.id)}">${av(m.id, 'p')}${n(m.id)}</button>`).join('')}</div><button type="button" class="txt" data-a="modo" data-k="parts">Dividir por partes, valor ou item</button>` : `<div class="seg tres" role="group">${[['parts', 'Partes'], ['exact', 'Valor'], ['items', 'Itens']].map(([k, t]) => `<button type="button" data-a="modo" data-k="${k}" aria-pressed="${F.mode === k}">${t}</button>`).join('')}</div>${corpo}<button type="button" class="txt" data-a="modo" data-k="equal">Voltar para divisão igual</button>`}</section>
   <section>${foto || F.photo ? `<div class="linha"><img class="mini" alt="Foto escolhida" src="${foto || `/api/g/${gid}/photo/${esc(F.photo)}`}"><label class="btn peqb" for="foto">Trocar</label><button type="button" class="btn verm peqb" data-a="tirafoto">Tirar</button></div>` : `<label class="btn" for="foto">${ic('camera')} Colocar recibo ou print</label>`}<input type="file" id="foto" accept="image/*" class="some"></section>
   <div class="linhas">
   ${lin('pagou', F.back ? 'Recebeu' : 'Pagou', rq, () => `${F.multi ? `<ul class="gente">${ms.map(m => `<li>${av(m.id, 'm')}<label class="cresce corta" for="p-${m.id}">${n(m.id)}</label><input type="text" class="din" inputmode="numeric" id="p-${m.id}" data-pay="${m.id}" placeholder="0,00" value="${din(F.pays[m.id])}" autocomplete="off"></li>`).join('')}</ul><p class="sit neg" id="spag">${erroPag() || ''}</p>` : `<div class="quem">${ms.map(m => `<button type="button" data-a="payer" data-id="${m.id}" aria-pressed="${F.payer === m.id}">${av(m.id, 'p')}${n(m.id)}</button>`).join('')}</div>`}<button type="button" class="txt" data-a="multi">${F.multi ? 'Foi uma pessoa só' : 'Foi mais de um'}</button>`)}
@@ -319,16 +345,31 @@ function formPagar() {
   const px = M(P.to).pix, eupago = P.from === S.me;
   return `${barra(P.id0 ? 'Editar acerto' : eupago ? `Pagar ${esc(M(P.to).name)}` : 'Registrar pagamento')}<main class="pag sub" style="padding-top:8px"><form class="form" data-f="pagar"><div class="linha" style="justify-content:center">${av(P.from)}<b>${nm(P.from)}</b><span class="mut">paga</span><b>${P.to === S.me ? 'você' : esc(M(P.to).name)}</b>${av(P.to)}</div>
   <label class="total"><span>R$</span><input type="text" id="ptotal" inputmode="numeric" placeholder="0,00" aria-label="Valor pago" value="${din(P.total)}" autocomplete="off"></label>
-  ${eupago && !P.id0 ? px ? `<section class="form" style="gap:12px"><h2>1. Faça o Pix</h2><p class="mut">Copie o código e cole em “Pix copia e cola” no app do banco. Confira se aparece ${esc(px.name)} antes de confirmar.</p>${Date.now() - (M(P.to).pixAt || 0) < 3 * 864e5 && P.total >= 10000 ? `<p class="aviso">${esc(M(P.to).name)} mudou a chave Pix ${hora(M(P.to).pixAt)}. Confirme com a pessoa antes de mandar um valor alto.</p>` : ''}<button type="button" class="btn am" data-a="copix" ${P.total ? '' : 'disabled'} id="copix">${ic('copia')} Copiar código Pix</button><button type="button" class="btn" data-a="cochave">Copiar só a chave: <span class="corta">${esc(px.key)}</span></button></section><h2>2. Registre aqui</h2>` : `<p class="aviso">${esc(M(P.to).name)} ainda não cadastrou o Pix no app. Peça para preencher em Minha conta, ou pague como preferir e registre aqui.</p>` : ''}
+  ${eupago && !P.id0 ? px ? `<section class="form" style="gap:12px"><h2>1. Faça o Pix</h2><p class="mut">Copie o código e cole em “Pix copia e cola” no app do banco. Confira se aparece ${esc(px.name)} antes de confirmar.</p>${Date.now() - (M(P.to).pixAt || 0) < 3 * 864e5 && P.total >= 10000 ? `<p class="aviso">${esc(M(P.to).name)} mudou a chave Pix ${hora(M(P.to).pixAt)}. Confirme com a pessoa antes de mandar um valor alto.</p>` : ''}<button type="button" class="btn am" data-a="copix" ${P.total ? '' : 'disabled'} id="copix">${ic('copia')} Copiar código Pix</button><button type="button" class="btn" data-a="cochave">Copiar só a chave: <span class="corta">${esc(px.key)}</span></button></section><h2>2. Avise aqui</h2>` : `<p class="aviso">${esc(M(P.to).name)} ainda não cadastrou o Pix no app. Peça para preencher em Minha conta, ou pague como preferir e registre aqui.</p>` : ''}
   <label class="campo"><span>Data</span><input type="date" id="pdata" value="${P.date}" required></label>
-  <button class="btn az" id="salvar">${P.id0 ? 'Salvar alterações' : eupago ? 'Já paguei, registrar' : 'Registrar como pago'}</button></form></main>`;
+  <button class="btn az" id="salvar">${P.id0 ? 'Salvar alterações' : eupago ? M(P.to).claimed ? `Já paguei, avisar ${esc(M(P.to).name)}` : 'Já paguei, registrar' : 'Registrar como pago'}</button></form></main>`;
 }
 
+let cad = false; // convidado: primeiro vê a conta, depois decide se cria cadastro
+function contaConv() {
+  const w = S.who, l = S.conta, paga = l.filter(t => t.deve), tot = l.reduce((s, t) => s + (t.deve ? -t.total : t.total), 0);
+  return `<section class="mar"><div class="topo"><h1 class="corta">${esc(S.name)}</h1></div><div class="tampo"><p>Oi, ${esc(w.name)}. ${tot < 0 ? 'Você deve' : tot > 0 ? 'Você recebe' : 'Você está quite'}</p><div class="val">${brl(Math.abs(tot))}</div></div></section><main class="pag sub">${l.map((t, i) => `<div class="acerto"><div class="linha">${bolha(t.name, t.color, 'm')}<b class="cresce">${t.deve ? `Você paga ${esc(t.name)}` : `${esc(t.name)} paga você`}</b><span class="num ${t.deve ? 'neg' : 'pos'}">${brl(t.total)}</span></div><ul class="contas itens">${t.itens.map(x => `<li class="n"><span>${esc(x.desc)}</span><span class="num ${cor(-x.v)}">${sinal(-x.v)}</span></li>`).join('')}</ul>${t.pix ? `<p class="mut peq">No banco, confira se aparece ${esc(t.pix.name)}.</p><button class="btn am" data-a="pixconv" data-i="${i}">${ic('copia')} Copiar Pix de ${brl(t.total)}</button>` : ''}</div>`).join('')}
+  <section class="acerto"><h2>Quer lançar gastos também?</h2><p>Crie a sua conta para avisar que pagou, lançar o que você comprou e ver o grupo inteiro.</p><button class="btn az" data-a="semconta">Entrar no grupo</button></section></main>`;
+}
+let sou = null; // no link do grupo: qual nome da lista a pessoa escolheu
+function portaLink() {
+  const u = S.user, cx = c => `<section class="mar porta"><h1>${esc(S.name)}</h1><div class="tampo cart">${c}</div></section>`;
+  if (!u) return cx(entrando ? `<h1>Entrar</h1>${formEntrar()}<button class="sublin" data-a="outro" data-k="">Ainda não tenho conta</button>` : `<h1>Chamaram você</h1><p>Crie a sua conta para entrar no grupo.</p>${formCriar('Continuar')}<button class="sublin" data-a="outro" data-k="1">Já tenho conta</button>`);
+  if (S.pedido) return cx(`<h1>Pedido enviado</h1><p>Você pediu para entrar como <b>${esc(S.pedido.name)}</b>. Falta ${esc(S.link.adm)} aprovar.</p><button class="btn pr" data-a="recarrega">Conferir agora</button><button class="sublin" data-a="trocaconta">Trocar de conta</button>`);
+  return cx(`<h1>Quem é você?</h1>${S.nomes.length ? `<p>Se o seu nome já está aqui, toque nele.</p><div class="quem sou">${S.nomes.map(n => `<button type="button" data-a="sou" data-id="${esc(n.id)}" aria-pressed="${sou === n.id}">${bolha(n.name, n.color, 'p')}${esc(n.name)}</button>`).join('')}</div>` : ''}<form data-f="pedir" class="porta-f" novalidate>${sou ? '' : `<label class="campo"><span>${S.nomes.length ? 'Não está? Escreva o seu nome' : 'Seu nome no grupo'}</span><input type="text" id="pnome" maxlength="24" value="${esc(u.name.split(' ')[0])}" autocomplete="off"></label>`}<p class="erro" role="alert"></p><button class="btn pr">${S.link.aprova || sou ? 'Pedir para entrar' : 'Entrar no grupo'}</button></form><button class="sublin" data-a="trocaconta">Trocar de conta</button>`);
+}
 function lobby() {
+  if (S.who && S.conta?.length && !cad) return contaConv();
+  if (S.link) return portaLink();
   const u = S.user, w = S.who, mesaP = (cor, letra, c) => `<div class="mesa"><ul class="lado cima"><li style="width:auto"><span class="av g c${+cor || 0}" aria-hidden="true">${esc(letra)}</span></li></ul><div class="tampo cart">${c}</div></div>`;
   if (w && u) return `<section class="mar porta"><h1>${esc(S.name)}</h1>${mesaP(w.color, w.name[0], `<h1>Entrar como ${esc(w.name)}?</h1><p>Vai ficar na sua conta, ${esc(u.email)}.</p><button class="btn pr" data-a="aceita">Entrar no grupo</button><p class="erro" id="ja" role="alert"></p><button class="sublin" data-a="trocaconta">Não sou eu, trocar de conta</button>`)}</section>`;
   if (w) return `<section class="mar porta"><h1>${esc(S.name)}</h1>${mesaP(w.color, w.name[0], entrando ? `<h1>Oi, ${esc(w.name)}</h1><p>Entre com a sua conta.</p>${formEntrar()}<button class="sublin" data-a="outro" data-k="">Ainda não tenho conta</button>` : `<h1>Oi, ${esc(w.name)}</h1><p>Esse convite é só seu. Crie a sua conta.</p>${formCriar('Criar conta e entrar')}<button class="sublin" data-a="outro" data-k="1">Já tenho conta</button>`)}</section>`;
-  if (u) return `<section class="mar porta"><div class="tampo cart"><h1>Você não está nesse grupo</h1><p>${S.badInv ? 'Esse convite não vale mais. Peça outro para quem administra o grupo.' : `Você entrou como ${esc(u.email)}. Peça um convite para quem administra o grupo.`}</p><a class="btn pr" href="/">Ver meus grupos</a></div></section>`;
+  if (u) return `<section class="mar porta"><div class="tampo cart"><h1>Você não está nesse grupo</h1><p>${S.badInv ? 'Esse convite não vale mais. Peça outro para quem administra o grupo.' : `Você entrou como ${esc(u.email)}. Peça um convite para quem administra o grupo.`}</p><a class="btn pr" href="/app">Ver meus grupos</a></div></section>`;
   return `<section class="mar porta"><h1>Racha Aí</h1><div class="tampo cart"><h1>Entrar</h1>${formEntrar()}</div><p>${S.badInv ? 'Esse convite não vale mais ou já foi usado. Peça outro para quem administra o grupo.' : 'Primeira vez? Abra o convite que mandaram para você.'}</p></section>`;
 }
 
@@ -342,7 +383,7 @@ function render(mesma, forcar) {
   const comForm = ['novo', 'editar', 'pagar', 'mudar', 'grupo'].includes(v);
   if (mesma && !forcar && !nova && (comForm || (app.contains(document.activeElement) && document.activeElement.matches('input,select')))) return; // não mexe enquanto a pessoa digita
   if (nova) { if (!['novo', 'editar'].includes(v)) { F = null; foto = null; } if (!['pagar', 'mudar'].includes(v)) P = null; }
-  const y = scrollY, dig = nova ? [] : ['rap', 'com'].map(i => [i, $('#' + i)?.value]).filter(x => x[1]); app.innerHTML = V[v](...a); for (const [i, x] of dig) if ($('#' + i)) { $('#' + i).value = x; if (i === 'rap') $('#rapd').innerHTML = dicaRapida(x); } if (nova) { atual = location.hash; scrollTo(0, 0); if (v === 'novo' && !F.total) $('#total')?.focus(); } else scrollTo(0, y);
+  const y = scrollY, dig = nova ? [] : ['rap', 'com'].map(i => [i, $('#' + i)?.value]).filter(x => x[1]); app.innerHTML = V[v](...a); for (const [i, x] of dig) if ($('#' + i)) { $('#' + i).value = x; if (i === 'rap') $('#rapd').innerHTML = dicaRapida(x); } if (nova) { atual = location.hash; scrollTo(0, 0); if (v === 'novo' && F && !F.total) $('#total')?.focus(); } else scrollTo(0, y);
   document.title = S.name + ' | Racha Aí';
   // conta como visto só o que ficou mesmo na tela por uns segundos
   clearTimeout(vendo); if (v === 'inicio' || v === 'gastos') { const m = Math.max(0, ...S.entries.map(e => e.at)); vendo = setTimeout(() => { if (!document.hidden) store.set('racha_visto_' + gid, Math.max(m, store.get('racha_visto_' + gid, 0))); }, 2500); }
@@ -358,22 +399,31 @@ function avisa(e) {
   const l = `${location.origin}/g/${gid}#gasto-${e.id}`, v = e.kind === 'exp' ? Object.values(e.shares) : [], ig = v.length && Math.max(...v) - Math.min(...v) <= 1, q = i => M(i).name;
   mandar(e.kind === 'pay' ? `*Racha ${S.name}*\n${q(e.from)} pagou ${brl(e.total)} para ${q(e.to)}.\n` : `*Racha ${S.name}*\n${e.back ? 'Devolução: ' : ''}${e.desc}, ${brl(e.total)}\n${Object.keys(paidBy(e)).map(q).join(' e ')} ${e.back ? 'recebeu' : 'pagou'}. ${ig ? `${v.length === ativos().length ? 'Para todos' : `Para ${Object.keys(e.shares).map(q).join(', ')}`}: ${brl(Math.min(...v))} cada.` : Object.entries(e.shares).map(([i, x]) => `${q(i)} ${brl(x)}`).join(', ') + '.'}\n`, l, 'Mensagem copiada. Cole no grupo.');
 }
-async function op(o, msg) { try { setState(await api(`g/${gid}/op`, o)); render(true, true); if (msg) toast(msg); return true; } catch (e) { if (e.status === 401) await refresh(true); toast(e instanceof Net ? e.message + ' Isso precisa de sinal.' : e.message); return false; } }
+async function op(o, msg) { try { setState(await api(`g/${gid}/op`, o)); render(true, true); if (msg) toast(msg); return true; } catch (e) { if (e.status === 401) await refresh(true); if (e.code === 'plano') toast(e.message, 'Ver passes', () => ir('plano')); else toast(e instanceof Net ? e.message + ' Isso precisa de sinal.' : e.message); return false; } }
 
+const urlLink = () => `${location.origin}/g/${gid}#entrar-${S.link.t}`;
+const previaN = v => { const l = nomesDe(v, ativos().map(m => m.name)); return l.length ? `${l.length > 1 ? `Vão entrar ${l.length}` : 'Vai entrar'}: ${l.map(esc).join(', ')}` : ''; };
+const junta = l => { const t = $('#nomem'), n = nomesDe(l.join('\n'), [...ativos().map(m => m.name), ...nomesDe(t.value)]); if (!n.length) return toast('Todos já estão aqui.'); t.value = [t.value.trim(), ...n].filter(Boolean).join('\n'); $('#prevn').innerHTML = previaN(t.value); };
 const A = {
+  caiu: async d => { const e = S.entries.find(x => x.id === d.id); if (e && await confirma(`Recebeu ${brl(e.total)} de ${M(e.from).name}?`, 'Confirme só se o dinheiro já está na sua conta.', 'Recebi')) op({ op: 'pay.ok', id: d.id, rev: +d.rev }, 'Confirmado. A dívida foi abatida.'); },
+  naocaiu: d => op({ op: 'entry.comment', id: d.id, text: 'Esse pagamento ainda não caiu na minha conta.', flag: true }, 'Avisado. A dívida continua valendo.'),
+  rachaplano: d => { F = { ...rascunho(), id: newId(), total: S.plano[d?.k || 'avulso'], desc: 'Passe do Racha Aí', payer: S.me, who: ativos().map(m => m.id), mode: 'equal', cat: 'outros', auto: false }; guarda(); if (location.hash === '#novo') render(true, true); else ir('novo'); }, comprar: async d => { const p = S.plano, v = p[d.k], e = document.createElement('div'); e.innerHTML = `<p class="mut peq">1. Copie o código e pague no app do banco. Confira se aparece <b></b>.</p><button type="button" class="btn am cheio" style="margin:12px 0">Copiar código Pix</button><p class="mut peq">2. Pagou? Toque em Já paguei e o grupo é liberado na hora.</p>`; e.querySelector('b').textContent = p.pix.name; e.querySelector('button').onclick = () => copiar(pixCode(p.pix, v), 'Código Pix copiado. Cole no app do banco.');
+    if (await janela({ titulo: `Pagar ${brl(v)}`, texto: d.k === 'evento' ? `Passe Evento, até ${p.gentee} pessoas.` : d.k === 'anual' ? 'Passe do ano, 12 meses.' : `Passe da viagem, ${p.dias} dias.`, sim: 'Já paguei', nao: 'Voltar', extra: e }, async () => { setState(await api(`g/${gid}/op`, { op: 'plan.ask', k: d.k })); })) { render(true, true); toast(S.plano.nome === 'completo' ? 'Liberado para o grupo todo. Bora lançar.' : 'Avisado. Falta a gente conferir o Pix.', 'Rachar o valor', () => A.rachaplano({ k: d.k })); } },
+  pedegalera: () => { const p = S.plano, n = ativos().length; mandar(`O grátis do nosso racha está acabando. Passe da viagem: ${brl(p.avulso)} para todo mundo, dá ${brl(Math.ceil(p.avulso / n))} por pessoa. Eu pago e lanço no racha?`, `${location.origin}/g/${gid}`, 'Mensagem copiada. Cole no grupo.'); },
+  semconta: () => { cad = !cad; render(false, true); scrollTo(0, 0); }, pixconv: d => { const t = S.conta[d.i]; copiar(pixCode(t.pix, t.total), 'Código Pix copiado. Cole no app do banco.'); },
   recarrega: () => location.reload(), voltar, ir: d => ir(d.h), tentar: async () => { await refresh(true); toast(out.length ? 'Ainda sem internet.' : 'Tudo salvo no servidor.'); },
   descartar: d => { out = out.filter(o => o.id !== d.id); saveOut(); render(true, true); },
   abre: d => { F.ab = F.ab.includes(d.k) ? F.ab.filter(k => k !== d.k) : [...F.ab, d.k]; redesenha(); if (F.ab.includes(d.k)) $(`[data-k=${d.k}].linb`)?.scrollIntoView({ block: 'nearest' }); },
   avisa: d => avisa(entries().find(e => e.id === d.id)), resolve: d => op({ op: 'entry.solve', id: d.id }, 'Marcado como resolvido.'),
-  ...AJUDA(async () => { location.href = '/#conta'; }),
+  ...AJUDA(async () => { location.href = '/app#conta'; }),
   outro: d => { entrando = !!d.k; render(false, true); }, aceita: async () => { try { setState(await api(`g/${gid}/join`, { inv })); atual = ''; render(false, true); toast('Você entrou no grupo.'); } catch (e) { $('#ja').textContent = e.message; } }, trocaconta: async () => { try { await api('auth/logout', {}); await refresh(true); render(false, true); } catch (e) { toast(e.message); } },
   encerra: async () => { const f = !S.closed; if (!f || await confirma('Encerrar o grupo?', 'Ninguém mais lança, edita ou apaga gasto. Os pagamentos continuam liberados, e você pode reabrir.', 'Encerrar')) op({ op: 'group.close', on: f }, f ? 'Grupo encerrado.' : 'Grupo reaberto.'); },
-  sairg: async () => { if (await confirma('Sair do grupo?', 'Para voltar, você vai precisar de um convite novo.', 'Sair', true)) try { await api(`g/${gid}/op`, { op: 'member.leave' }); store.set('racha_cache_' + gid, null); location.href = '/'; } catch (e) { toast(e.message); } },
+  sairg: async () => { if (await confirma('Sair do grupo?', 'Para voltar, você vai precisar de um convite novo.', 'Sair', true)) try { await api(`g/${gid}/op`, { op: 'member.leave' }); store.set('racha_cache_' + gid, null); location.href = '/app'; } catch (e) { toast(e.message); } },
   passaadm: async d => { if (await confirma(`Passar a administração para ${M(d.id).name}?`, 'Você deixa de administrar este grupo. Só essa pessoa pode devolver.', 'Passar')) op({ op: 'group.admin', id: d.id }, 'Administração passada.'); },
   desliga: async d => { if (await confirma(`Desligar a conta de ${M(d.id).name}?`, 'Use se outra pessoa entrou no lugar dela. A conta perde o acesso a este grupo e você manda um convite novo.', 'Desligar', true)) op({ op: 'member.unlink', id: d.id }, 'Desligado. Agora mande um convite novo.'); },
   acesso: async d => { if (!M(d.id).inv && !await op({ op: 'member.invite', id: d.id })) return; const m = M(d.id); if (m.inv) mandar(`${m.name}, esse é o seu convite para o racha do ${S.name}. Ele já entra como você, então não repassa:`, `${location.origin}/g/${gid}#eu-${m.inv}`, `Convite de ${m.name} copiado. Mande só para essa pessoa.`); },
   filtro: d => { filtro = d.k; render(true, true); },
-  resumo: () => mandar(`*${S.name}, acertos*\n${conta().t.map(x => `${M(x.from).name} paga ${brl(x.total)} para ${M(x.to).name}`).join('\n')}\n\n${location.origin}/g/${gid}`, null, 'Resumo copiado. Cole no grupo.'),
+  resumo: () => mandar(`*${S.name}, acertos*\n${(t => t.slice(0, 60).map(x => `${M(x.from).name} paga ${brl(x.total)} para ${M(x.to).name}`).join('\n') + (t.length > 60 ? `\ne mais ${t.length - 60}. Veja o seu no link.` : ''))(conta().t)}\n\n${location.origin}/g/${gid}`, null, 'Resumo copiado. Cole no grupo.'),
   todos: () => { F.who = doForm().map(m => m.id); redesenha(); },
   // com "Todo mundo" marcado, tocar em alguém começa a escolha por essa pessoa
   tog: d => { const t = F.who.length === doForm().length; F.who = t ? [d.id] : F.who.includes(d.id) ? F.who.filter(i => i !== d.id) : [...F.who, d.id]; redesenha(); },
@@ -420,19 +470,21 @@ app.addEventListener('input', e => {
   else if (t.id === 'data') { F.date = t.value; guarda(); }
   else if (t.id === 'ptotal') { P.total = money(); if ($('#copix')) $('#copix').disabled = !P.total; }
   else if (t.id === 'pdata') P.date = t.value;
+  else if (t.id === 'achar') { const q = t.value.trim().toLowerCase(); for (const b of app.querySelectorAll('.quem.gr [data-a=tog]')) b.hidden = !!q && !M(b.dataset.id).name.toLowerCase().includes(q); }
+  else if (t.id === 'nomem') $('#prevn').innerHTML = previaN(t.value);
   else if (t.id === 'rap') $('#rapd').innerHTML = dicaRapida(t.value);
   else if (t.id === 'busca') { busca = t.value; $('#res').innerHTML = resultado(); }
 });
 
-app.addEventListener('change', async e => { if (e.target.id !== 'foto' || !e.target.files[0]) return; const f = F; try { const u = await encolhe(e.target.files[0]); if (F === f) { foto = u; F.photo = null; redesenha(); } } catch (x) { toast(x.message); } });
+app.addEventListener('change', async e => { if (e.target.id === 'gtipo') $('#gdatas').hidden = e.target.value !== 'viagem'; if (e.target.id !== 'foto' || !e.target.files[0]) return; const f = F; try { const u = await encolhe(e.target.files[0]); if (F === f) { foto = u; F.photo = null; redesenha(); } } catch (x) { toast(x.message); } });
 
 async function dentro() { // já com sessão: aceita o convite, se houver, e abre o grupo
-  let d = await api(`g/${gid}` + (inv ? `?inv=${inv}` : '')); if (d.locked && d.who) d = await api(`g/${gid}/join`, { inv });
+  let d = await api(`g/${gid}` + par()); if (d.locked && d.who) d = await api(`g/${gid}/join`, { inv });
   setState(d); entrando = null; if (!d.locked) await flush(); atual = ''; render(false, true); scrollTo(0, 0);
 }
 const E = {
   async entrar() { const d = await fazLogin(); lembra(d.user); await dentro(); },
-  async criarconta() { const d = await api('auth/signup', { ...lerCriar(), gid, inv }); lembra(d.user); await dentro(); },
+  async criarconta() { const d = await api('auth/signup', { ...lerCriar(), gid, ...(inv ? { inv } : { link: lk }) }); lembra(d.user); await dentro(); },
   rapido() { const r = entende($('#rap').value, ativos(), S.me, today()); if (!r.desc && !r.total) return $('#rap').focus(); F = { ...rascunho(), id: newId(), total: r.total, desc: r.desc, payer: r.payer, date: r.date, who: r.who || ativos().map(m => m.id), mode: 'equal', multi: false, pays: {}, back: false, obs: '', ab: [], cat: ADIV.find(([, x]) => x.test(r.desc))?.[0] || 'outros', auto: true }; guarda(); ir('novo'); },
   comenta: (f, b) => { const text = $('#com').value; $('#com').value = ''; return op({ op: 'entry.comment', id: f.dataset.id, text, flag: b?.value === 'erro' }, b?.value === 'erro' ? 'Avisado. Aparece para todo mundo.' : null).then(ok => { if (!ok && $('#com')) $('#com').value = text; }); },
   async gasto() {
@@ -451,11 +503,13 @@ const E = {
   },
   async pagar() {
     if (!P.total) { $('#ptotal').focus(); return toast('Coloque o valor pago.'); } if (!P.date) return toast('Escolha a data.');
-    const aqui = location.hash, res = await lancar({ op: 'pay.save', id: P.id, ...(P.id0 && { baseRev: P.baseRev }), from: P.from, to: P.to, total: P.total, date: P.date }); if (location.hash === aqui) { P = null; voltar(); } else render(true);
-    toast(res === 'ok' ? 'Pagamento registrado.' : 'Sem internet. Ficou guardado neste celular e sobe sozinho.');
+    const falta = P.from === S.me && M(P.to).claimed ? M(P.to).name : '', aqui = location.hash, res = await lancar({ op: 'pay.save', id: P.id, ...(P.id0 && { baseRev: P.baseRev }), from: P.from, to: P.to, total: P.total, date: P.date }); if (location.hash === aqui) { P = null; voltar(); } else render(true);
+    toast(res === 'ok' ? falta ? `Avisado. Quando ${falta} confirmar, a dívida some.` : 'Pagamento registrado.' : 'Sem internet. Ficou guardado neste celular e sobe sozinho.');
   },
-  addm: () => op({ op: 'member.add', name: $('#nomem').value }, admin() ? 'Pessoa adicionada. Mande o convite dela.' : 'Pessoa adicionada.'), renomeia: f => op({ op: 'member.rename', id: f.dataset.id, name: $('#ren').value }, 'Nome trocado.'),
+  async addm() { const t = $('#nomem'), l = nomesDe(t.value, ativos().map(m => m.name)); if (!l.length) { t.focus(); return toast('Escreva pelo menos um nome que ainda não está no grupo.'); } const d = await api(`g/${gid}/op`, { op: 'member.addn', names: l }), f = d.fora || []; delete d.fora; setState(d); render(true, true); toast(f.length ? `${l.length - f.length} de ${l.length} entraram. Faltou ${f[0].name}: ${f[0].por}` : l.length > 1 ? `${l.length} pessoas adicionadas.` : 'Pessoa adicionada.'); },
+  async pedir() { if (!sou && !$('#pnome').value.trim()) { $('#pnome').focus(); throw new Error('Escreva o seu nome.'); } const d = await api(`g/${gid}/pedir`, { link: lk, ...(sou ? { mid: sou } : { name: $('#pnome').value }) }); sou = null; if (d.pedido) await refresh(true); else { setState(d); atual = ''; toast('Você entrou no grupo.'); } render(false, true); }, renomeia: f => op({ op: 'member.rename', id: f.dataset.id, name: $('#ren').value }, 'Nome trocado.'),
   grupo: () => op({ op: 'group.rename', name: $('#gn').value }, 'Nome do grupo trocado.'),
+  info: () => { const v = $('#gtipo').value === 'viagem'; return op({ op: 'group.info', tipo: $('#gtipo').value, ...(v && ($('#gini').value || $('#gfim').value) && { ini: $('#gini').value, fim: $('#gfim').value }) }, 'Salvo.'); },
   eunome: () => op({ op: 'member.rename', id: S.me, name: $('#meun').value }, 'Nome trocado.'),
 };
 
@@ -468,6 +522,6 @@ else {
   refresh().then(() => { if (!atual && !S?.locked) render(false, true); });
   // procura novidade a cada 12 s enquanto a pessoa mexe; parado, a cada 1 min. Economiza o plano grátis.
   let mexeu = Date.now(), olhou = Date.now(); for (const x of ['pointerdown', 'keydown', 'scroll']) addEventListener(x, () => { mexeu = Date.now(); }, { passive: true });
-  setInterval(() => { const n = Date.now(); if (document.hidden || estaOcupado() || !S || S.locked || n - olhou < (n - mexeu < 12e4 ? 11500 : 6e4)) return; olhou = n; refresh(); }, 4000);
+  setInterval(() => { const n = Date.now(); if (document.hidden || estaOcupado() || !S || (S.locked && !S.pedido) || n - olhou < (n - mexeu < 12e4 ? 11500 : 6e4)) return; olhou = n; refresh(); }, 4000);
   addEventListener('online', () => refresh()); document.addEventListener('visibilitychange', () => { if (!document.hidden && !estaOcupado()) refresh(); });
 }
