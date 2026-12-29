@@ -138,3 +138,20 @@ test('link do grupo: aprovação, nome dos outros protegido, sem lugar em dobro'
 test('vários nomes de uma vez', async () => {
   const q = client(); ok(await adm('adm/op', { op: 'cfg.open', on: true })); ok(await q('auth/signup', nova('Marcos')), 201); const g = await monta(['Bia'], q), r = ok(await q(`g/${g.id}/op`, { op: 'member.addn', names: ['Léo', 'bia', 'Rafa', '1234', 'Léo'] })); assert.equal(r.members.length, 4); assert.equal(r.fora.length, 3); assert.equal((await q(`g/${g.id}/op`, { op: 'member.addn', names: [] })).s, 400); assert.equal((await q(`g/${g.id}/op`, { op: 'member.addn', names: 'Bia' })).s, 400);
 });
+test('o mesmo Pix registrado pelos dois lados conta uma vez só', async () => {
+  const gr = await monta(['Igor', 'Jonas', 'Kaio', 'Lauro', 'Milton', 'Nelson', 'Osmar', 'Pedro', 'Quintino', 'Rogério']); let vez = 0;
+  const monte = async total => { const k = ++vez, g = gr, c = client(), V = g.M[0], I = g.M[k]; ok(await c('auth/signup', { ...nova('Igor', { email: U().slice(0, 8) + '@teste.com' }), gid: g.id, inv: g.inv[k] }), 201); const o = (q, x) => q(`g/${g.id}/op`, x);
+    ok(await o(adm, { op: 'expense.save', id: U(), desc: 'Mercado', date: '2026-12-28', payer: V, total, split: { mode: 'equal', who: [I] } })); const pay = t => ({ op: 'pay.save', id: U(), from: I, to: V, total: t, date: '2026-12-29' });
+    return { c, o, pay, V, I, bal: d => balances(g.M, d.entries)[I].bal, vale: d => d.entries.filter(e => e.kind === 'pay' && e.from === I && !e.del && !e.pend).length, reg: d => d.entries.filter(e => e.kind === 'pay' && e.from === I).length, ve: async () => ok(await adm('g/' + g.id)) }; };
+  // quem deve avisa e quem recebe marca "Já foi pago" sem ver o aviso
+  let g = await monte(4566), d = ok(await g.o(g.c, g.pay(4566))), r = g.pay(4566); d = ok(await g.o(adm, r)); assert.equal(d.junto, true); assert.equal(g.vale(d), 1); assert.equal(g.bal(d), 0); assert.equal(g.reg(d), 1);
+  d = ok(await g.o(adm, r)); assert.equal(g.vale(d), 1, 'reenvio por internet ruim'); assert.equal(g.bal(d), 0); d = ok(await g.o(g.c, g.pay(4566))); assert.equal(d.junto, true); assert.equal(g.reg(d), 1, 'aviso atrasado não vira outro');
+  // os dois ao mesmo tempo, em qualquer ordem, e depois a confirmação
+  for (let k = 0; k < 6; k++) { g = await monte(4566); await Promise.all([g.o(g.c, g.pay(4566)), g.o(adm, g.pay(4566))]); d = await g.ve(); for (const e of d.entries.filter(e => e.pend && !e.del)) d = ok(await g.o(adm, { op: 'pay.ok', id: e.id, rev: e.rev })); assert.equal(g.bal(d), 0, 'ninguém vira devedor'); assert.equal(g.vale(d), 1); }
+  // parcelas iguais de verdade continuam valendo
+  g = await monte(10000); ok(await g.o(adm, g.pay(5000))); let p = g.pay(5000); d = ok(await g.o(g.c, p)); assert.equal(d.junto, undefined); d = ok(await g.o(adm, { op: 'pay.ok', id: p.id, rev: 1 })); assert.equal(g.vale(d), 2); assert.equal(g.bal(d), 0);
+  // e quem recebe pode dizer que era o mesmo
+  g = await monte(10000); ok(await g.o(adm, g.pay(5000))); p = g.pay(5000); ok(await g.o(g.c, p)); d = ok(await g.o(adm, { op: 'pay.ok', id: p.id, rev: 1, mesmo: true })); assert.equal(d.junto, true); assert.equal(g.bal(d), -5000); assert.equal((await g.o(g.c, { op: 'pay.ok', id: p.id, rev: 1, mesmo: true })).s, 400);
+  // caiu outro de verdade: vale, e a diferença vira crédito de quem pagou
+  g = await monte(4566); p = g.pay(4566); await Promise.all([g.o(g.c, p), g.o(adm, { ...g.pay(4566), id: p.id.replace(/^./, x => x === 'a' ? 'b' : 'a') })]); d = await g.ve(); const pe = d.entries.find(e => e.pend && !e.del && e.from === g.I); if (pe) { d = ok(await g.o(adm, { op: 'pay.ok', id: pe.id, rev: pe.rev, outro: true })); assert.equal(g.bal(d), 4566); }
+});

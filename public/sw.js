@@ -1,5 +1,5 @@
 // Gerado por scripts/site.mjs. Nunca guarda dados de grupo nem respostas da API.
-const V = 'racha-1f36e146c9cb', ARQ = ["/app","/style.css","/gabarito.woff2","/icone.png","/app.js","/base.js","/calc.js","/conta.js","/icons.js","/legal.js","/qr.js","/rapido.js","/texto.js"];
+const V = 'racha-205a89d83f37', ARQ = ["/app","/style.css","/gabarito.woff2","/icone.png","/app.js","/base.js","/calc.js","/conta.js","/icons.js","/legal.js","/qr.js","/rapido.js","/texto.js"];
 const doApp = p => p === '/app' || p.startsWith('/g/');
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(ARQ.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(l => Promise.all(l.filter(k => k.startsWith('racha-') && k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())));

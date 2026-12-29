@@ -89,6 +89,16 @@ async function upsert(d, me, o, fresh) {
   });
 }
 const CATS = ['mercado', 'comida', 'bebida', 'casa', 'transporte', 'festa', 'passeio', 'outros'];
+// Os dois lados costumam registrar o mesmo Pix. É repetido quando já existe um igual, confirmado há pouco,
+// e contar outro faria a dívida passar do zero e virar para o lado de quem recebeu.
+const iguais = (d, from, to, total, menos, pend = false) => d.entries.find(e => e.kind === 'pay' && !e.del && !!e.pend === pend && e.id !== menos && e.from === from && e.to === to && e.total === total && Date.now() - e.at < 7 * DIA);
+const falta = (d, from, to) => d.entries.reduce((s, e) => s + entreDois(e, to, from), 0); // quanto `from` ainda deve para `to`
+const repetido = (d, from, to, total, menos) => falta(d, from, to) < total && iguais(d, from, to, total, menos);
+const confirmaPay = (d, me, id, rev, mesmo, outro) => { const alvo = d.entries.find(e => e.id === id), dup = alvo && !outro && (mesmo ? iguais : repetido)(d, alvo.from, alvo.to, alvo.total, id); if (mesmo && !dup) bad('Não achei outro pagamento igual. Confira a lista de acertos.'); return G.change(ekey(d, id), e => {
+  if (!e || e.kind !== 'pay') sumiu(); if (e.del) bad('Esse pagamento foi apagado.'); if (!e.pend) return null; if (e.to !== me) throw new Err(403, `Só ${nome(d, e.to)} pode confirmar que recebeu.`); if (e.rev !== rev) throw new Err(409, 'Esse pagamento mudou agora há pouco. Confira o valor de novo.');
+  delete e.flag; e.rev++; if (dup) { Object.assign(e, { del: Date.now(), delBy: me }); return nota(e, me, `juntou com o pagamento igual que já estava registrado (${brl(e.total)} de ${nome(d, e.from)})`); }
+  delete e.pend; return nota(e, me, `confirmou que recebeu ${brl(e.total)} de ${nome(d, e.from)}`);
+}).then(() => dup ? { junto: true } : undefined); };
 const ops = {
   'expense.save'(d, me, o, p) {
     aberto(d); if (o.baseRev == null && usoDe(d).gastos >= p.gastos && !d.entries.some(e => e.id === o.id)) semPlano(`Acabaram os ${p.gastos} gastos do plano grátis.${VEJA}`);
@@ -108,9 +118,16 @@ const ops = {
     member(d, o.from); member(d, o.to); if (o.from === o.to) bad('Escolha duas pessoas diferentes.');
     const cred = d.members.find(m => m.id === o.to), pend = o.from === me && !!cred.uid; // quem deve avisa; quem recebe confirma
     if (![o.from, o.to, d.meta.admin].includes(me)) throw new Err(403, `Só ${nome(d, o.from)} ou ${nome(d, o.to)} pode registrar esse pagamento.`);
+    if (o.baseRev == null && !d.entries.some(e => e.id === o.id)) {
+      cents(o.total); data(o.date);
+      // quem recebe marcou "Já foi pago" e o aviso de quem pagou já estava lá: é o mesmo dinheiro, então confirma o aviso
+      const av = o.to === me && d.entries.find(e => e.kind === 'pay' && !e.del && e.pend && e.from === o.from && e.to === me && e.total === o.total);
+      if (av) return confirmaPay(d, me, av.id, av.rev).then(() => ({ junto: true }));
+      if (repetido(d, o.from, o.to, o.total) || (o.from === me && falta(d, o.from, o.to) < 2 * o.total && iguais(d, o.from, o.to, o.total, null, true))) return { junto: true };
+    }
     return upsert(d, me, o, { kind: 'pay', from: o.from, to: o.to, total: cents(o.total), date: data(o.date), pend: pend || undefined });
   },
-  'pay.ok': (d, me, o) => G.change(ekey(d, o.id), e => { if (!e || e.kind !== 'pay') sumiu(); if (e.del) bad('Esse pagamento foi apagado.'); if (!e.pend) return null; if (e.to !== me) throw new Err(403, `Só ${nome(d, e.to)} pode confirmar que recebeu.`); if (e.rev !== o.rev) throw new Err(409, 'Esse pagamento mudou agora há pouco. Confira o valor de novo.'); delete e.pend; delete e.flag; e.rev++; return nota(e, me, `confirmou que recebeu ${brl(e.total)} de ${nome(d, e.from)}`); }),
+  'pay.ok': (d, me, o) => confirmaPay(d, me, o.id, o.rev, o.mesmo === true, o.outro === true),
   'entry.delete': (d, me, o) => G.change(ekey(d, o.id), e => {
     if (!e) sumiu(); if (e.del) return null; if (e.kind === 'exp') aberto(d); if (!podeEditar(d, me, e)) semDireito(d, 'apagar', e);
     Object.assign(e, { del: Date.now(), delBy: me, rev: e.rev + 1 }); return nota(e, me, `apagou ${rotulo(d, e)}`);
@@ -358,7 +375,7 @@ async function handle(req, ctx) {
     if (!Object.hasOwn(ops, b.op)) bad('Ação desconhecida.'); if (COM_SENHA.has(b.op)) K.precisaConfirmar(u);
     await K.limite('op-' + u.id, 600, 10 * MIN, 'Muita coisa em pouco tempo. Espere alguns minutos.'); const cobra = await cobrando();
     const extra = await ops[b.op](d, me, b, plano(d.meta, cobra, ativos(d).length)); if (b.op === 'member.leave') return json({ left: true });
-    return json({ ...view(await load(gid), me, u, cobra), ...(extra?.fora && { fora: extra.fora }) });
+    return json({ ...view(await load(gid), me, u, cobra), ...(extra?.fora && { fora: extra.fora }), ...(extra?.junto && { junto: true }) });
   }
   naoAchei();
 }

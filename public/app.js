@@ -25,6 +25,7 @@ const par = () => inv ? `?inv=${inv}` : lk ? `?link=${lk}` : '';
 let confereInv = !!(inv || lk);
 let online = true, F = null, P = null, filtro = 'todos', busca = '', entrando = null;
 
+const JUNTO = 'Era o mesmo pagamento que já estava registrado. Contou uma vez só.', junto = d => { const j = !!d.junto; delete d.junto; return j; };
 function setState(d) {
   if (!d) return; S = d; online = true;
   if (d.locked) return; inv = lk = null; store.set('racha_inv_' + gid, null); store.set('racha_lk_' + gid, null);
@@ -73,7 +74,7 @@ function flush() { return flushing ||= (async () => {
   try {
     for (const o of [...out]) {
       if (o.err) continue; const { err, cod, foto, ...op } = o;
-      try { if (foto) await mandaFoto(op.photo, foto); setState(await api(`g/${gid}/op`, op)); out = out.filter(x => x !== o); saveOut(); }
+      try { if (foto) await mandaFoto(op.photo, foto); const d = await api(`g/${gid}/op`, op); o.junto = junto(d); setState(d); out = out.filter(x => x !== o); saveOut(); }
       catch (e) { if (e instanceof Net) { online = false; return; } if (e.status === 401 || e.status === 404) { await refresh(true); return; } if (e.status === 429) return; o.err = e.message; o.cod = e.code; saveOut(); }
     }
   } finally { flushing = null; }
@@ -84,7 +85,7 @@ async function lancar(op) {
   if (flushing) await flushing;
   await flush();
   const o = out.find(x => x === op);
-  if (!o) return 'ok';
+  if (!o) return op.junto ? 'junto' : 'ok';
   if (o.err) { out = out.filter(x => x !== o); saveOut(); throw Object.assign(new Error(o.err), { code: o.cod }); }
   if (!guardou) { out = out.filter(x => x !== o); throw new Error('Sem internet e sem espaço no celular para guardar. Tente de novo com sinal.'); }
   return 'fila';
@@ -422,13 +423,17 @@ function avisa(e) {
   const l = `${location.origin}/g/${gid}#gasto-${e.id}`, v = e.kind === 'exp' ? Object.values(e.shares) : [], ig = v.length && Math.max(...v) - Math.min(...v) <= 1, q = i => M(i).name;
   mandar(e.kind === 'pay' ? `*Racha ${S.name}*\n${q(e.from)} pagou ${brl(e.total)} para ${q(e.to)}.\n` : `*Racha ${S.name}*\n${e.back ? 'Devolução: ' : ''}${e.desc}, ${brl(e.total)}\n${Object.keys(paidBy(e)).map(q).join(' e ')} ${e.back ? 'recebeu' : 'pagou'}. ${ig ? `${v.length === ativos().length ? 'Para todos' : `Para ${Object.keys(e.shares).map(q).join(', ')}`}: ${brl(Math.min(...v))} cada.` : Object.entries(e.shares).map(([i, x]) => `${q(i)} ${brl(x)}`).join(', ') + '.'}\n`, l, 'Mensagem copiada. Cole no grupo.');
 }
-async function op(o, msg) { try { setState(await api(`g/${gid}/op`, o)); render(true, true); if (msg) toast(msg); return true; } catch (e) { if (e.status === 401) await refresh(true); if (e.code === 'plano') toast(e.message, 'Ver passes', () => ir('plano')); else toast(e instanceof Net ? e.message + ' Isso precisa de sinal.' : e.message); return false; } }
+async function op(o, msg) { try { const d = await api(`g/${gid}/op`, o), j = junto(d); setState(d); render(true, true); if (j || msg) toast(j ? JUNTO : msg); return true; } catch (e) { if (e.status === 401) await refresh(true); if (e.code === 'plano') toast(e.message, 'Ver passes', () => ir('plano')); else toast(e instanceof Net ? e.message + ' Isso precisa de sinal.' : e.message); return false; } }
 
 const urlLink = () => `${location.origin}/g/${gid}#entrar-${S.link.t}`;
 const previaN = v => { const l = nomesDe(v, ativos().map(m => m.name)); return l.length ? `${l.length > 1 ? `Vão entrar ${l.length}` : 'Vai entrar'}: ${l.map(esc).join(', ')}` : ''; };
 const junta = l => { const t = $('#nomem'), n = nomesDe(l.join('\n'), [...ativos().map(m => m.name), ...nomesDe(t.value)]); if (!n.length) return toast('Todos já estão aqui.'); t.value = [t.value.trim(), ...n].filter(Boolean).join('\n'); $('#prevn').innerHTML = previaN(t.value); };
 const A = {
-  caiu: async d => { const e = S.entries.find(x => x.id === d.id); if (e && await confirma(`Recebeu ${brl(e.total)} de ${M(e.from).name}?`, 'Confirme só se o dinheiro já está na sua conta.', 'Recebi')) op({ op: 'pay.ok', id: d.id, rev: +d.rev }, 'Confirmado. A dívida foi abatida.'); },
+  caiu: async d => {
+    const e = S.entries.find(x => x.id === d.id); if (!e) return; const ja = vivos().find(x => x.kind === 'pay' && !x.pend && x.id !== e.id && x.from === e.from && x.to === e.to && x.total === e.total && Date.now() - x.at < 6048e5); let extra;
+    if (ja) { extra = document.createElement('button'); extra.type = 'button'; extra.className = 'btn az cheio'; extra.textContent = 'É o mesmo Pix, juntar'; extra.onclick = () => { const w = extra.closest('dialog'); w.close(); w.remove(); op({ op: 'pay.ok', id: d.id, rev: +d.rev, mesmo: true }); }; }
+    if (await janela({ titulo: ja ? 'Já tem um pagamento igual' : `Recebeu ${brl(e.total)} de ${M(e.from).name}?`, texto: ja ? `${brl(e.total)} de ${M(e.from).name} já foi registrado ${quando(ja.at)}. É o mesmo Pix ou caiu outro?` : 'Confirme só se o dinheiro já está na sua conta.', sim: ja ? 'Caiu outro' : 'Recebi', extra })) op({ op: 'pay.ok', id: d.id, rev: +d.rev, ...(ja && { outro: true }) }, 'Confirmado. A dívida foi abatida.');
+  },
   naocaiu: d => op({ op: 'entry.comment', id: d.id, text: 'Esse pagamento ainda não caiu na minha conta.', flag: true }, 'Avisado. A dívida continua valendo.'),
   rachaplano: d => { F = { ...rascunho(), id: newId(), total: S.plano[d?.k || 'avulso'], desc: 'Passe do Racha Aí', payer: S.me, who: ativos().map(m => m.id), mode: 'equal', cat: 'outros', auto: false }; guarda(); if (location.hash === '#novo') render(true, true); else ir('novo'); }, comprar: async d => { const p = S.plano, v = p[d.k], e = document.createElement('div'); e.innerHTML = `<p class="mut peq">1. Copie o código e pague no app do banco. Confira se aparece <b></b>.</p><button type="button" class="btn am cheio" style="margin:12px 0">Copiar código Pix</button><p class="mut peq">2. Pagou? Toque em Já paguei e o grupo é liberado na hora.</p>`; e.querySelector('b').textContent = p.pix.name; e.querySelector('button').onclick = () => copiar(pixCode(p.pix, v), 'Código Pix copiado. Cole no app do banco.');
     if (await janela({ titulo: `Pagar ${brl(v)}`, texto: d.k === 'evento' ? `Passe Evento, até ${p.gentee} pessoas.` : d.k === 'anual' ? 'Passe do ano, 12 meses.' : `Passe da viagem, ${p.dias} dias.`, sim: 'Já paguei', nao: 'Voltar', extra: e }, async () => { setState(await api(`g/${gid}/op`, { op: 'plan.ask', k: d.k })); })) { render(true, true); toast(S.plano.nome === 'completo' ? 'Liberado para o grupo todo. Bora lançar.' : 'Avisado. Falta a gente conferir o Pix.', 'Rachar o valor', () => A.rachaplano({ k: d.k })); } },
@@ -527,7 +532,7 @@ const E = {
   async pagar() {
     if (!P.total) { $('#ptotal').focus(); return toast('Coloque o valor pago.'); } if (!P.date) return toast('Escolha a data.');
     const falta = P.from === S.me && M(P.to).claimed ? M(P.to).name : '', aqui = location.hash, res = await lancar({ op: 'pay.save', id: P.id, ...(P.id0 && { baseRev: P.baseRev }), from: P.from, to: P.to, total: P.total, date: P.date }); if (location.hash === aqui) { P = null; voltar(); } else render(true);
-    toast(res === 'ok' ? falta ? `Avisado. Quando ${falta} confirmar, a dívida some.` : 'Pagamento registrado.' : 'Sem internet. Ficou guardado neste celular e sobe sozinho.');
+    toast(res === 'junto' ? JUNTO : res === 'ok' ? falta ? `Avisado. Quando ${falta} confirmar, a dívida some.` : 'Pagamento registrado.' : 'Sem internet. Ficou guardado neste celular e sobe sozinho.');
   },
   async addm() { const t = $('#nomem'), l = nomesDe(t.value, ativos().map(m => m.name)); if (!l.length) { t.focus(); return toast('Escreva pelo menos um nome que ainda não está no grupo.'); } const d = await api(`g/${gid}/op`, { op: 'member.addn', names: l }), f = d.fora || []; delete d.fora; setState(d); render(true, true); toast(f.length ? `${l.length - f.length} de ${l.length} entraram. Faltou ${f[0].name}: ${f[0].por}` : l.length > 1 ? `${l.length} pessoas adicionadas.` : 'Pessoa adicionada.'); },
   async pedir() { if (!sou && !$('#pnome').value.trim()) { $('#pnome').focus(); throw new Error('Escreva o seu nome.'); } const d = await api(`g/${gid}/pedir`, { link: lk, ...(sou ? { mid: sou } : { name: $('#pnome').value }) }); sou = null; if (d.pedido) await refresh(true); else { setState(d); atual = ''; toast('Você entrou no grupo.'); } render(false, true); }, renomeia: f => op({ op: 'member.rename', id: f.dataset.id, name: $('#ren').value }, 'Nome trocado.'),
