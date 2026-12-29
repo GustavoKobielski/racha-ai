@@ -7,6 +7,14 @@ export const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(
 export const hora = t => new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 export const quando = t => { if (!t) return 'nunca'; const m = Math.round((Date.now() - t) / 6e4); return m < 3 ? 'agora' : m < 60 ? `há ${m} min` : m < 1440 ? `há ${Math.round(m / 60)} h` : hora(t); };
 
+// Histórico: cada entrada sabe quantos passos deu nesta página, de onde a página foi aberta (lista ou grupo)
+// e se logo atrás dela está o início. É o que deixa a seta voltar de verdade, sem recarregar nem empilhar.
+const deOnde = (() => { try { const [d, t] = (sessionStorage.getItem('racha_de') || '').split('|'); sessionStorage.removeItem('racha_de'); return Date.now() - t < 15000 ? d : ''; } catch { return ''; } })();
+if (typeof history.state?.n !== 'number') history.replaceState({ n: 0, de: deOnde }, '');
+let H = history.state;
+addEventListener('hashchange', e => { if (typeof history.state?.n !== 'number') history.replaceState({ n: H.n + 1, de: H.de, i: /^(#inicio)?$/.test(new URL(e.oldURL).hash) }, ''); H = history.state; });
+export const hist = { get n() { return H.n; }, get de() { return H.de; }, get i() { return !!H.i; }, troca(url) { history.replaceState(H, '', url); }, marca(de) { try { sessionStorage.setItem('racha_de', de + '|' + Date.now()); } catch { /* sem armazenamento: a seta só recarrega */ } } };
+
 export class Net extends Error {}
 async function pede(path, body) {
   let r; const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 20000);

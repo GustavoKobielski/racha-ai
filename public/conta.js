@@ -1,5 +1,5 @@
 // Entrar, criar conta, meus grupos, minha conta e administração do app
-import { app, $, esc, store, hora, quando, api, toast, confirma, janela, mandar, barra, bolha, campo, formularios, cliques, mostraCodigo } from './base.js';
+import { app, $, esc, store, hist, Net, hora, quando, api, toast, confirma, janela, mandar, barra, bolha, campo, formularios, cliques, mostraCodigo } from './base.js';
 import { ic } from './icons.js';
 import { brl } from './calc.js';
 import { LEGAL, RESPONSAVEL } from './legal.js';
@@ -32,7 +32,7 @@ export const AJUDA = depois => ({
 // ---------- casa: tudo que não é um grupo ----------
 export function casa() {
   let U = null, X = null, D = null, modo = 'entrar', nomes = '', busca = '', aba = 'usuarios', link = null, tipo = 'role'; const calc = store.get('rachacalc', null); if (calc) tipo = calc.tipo || 'viagem';
-  const h0 = location.hash.match(/^#senha-([a-z2-9]{26})$/); if (h0) { link = { t: h0[1] }; history.replaceState(null, '', '/app'); }
+  const h0 = location.hash.match(/^#senha-([a-z2-9]{26})$/); if (h0) { link = { t: h0[1] }; hist.troca('/app'); }
   const porta = (t, p, c) => `<section class="mar porta"><h1>Racha Aí</h1><div class="tampo cart"><h1>${t}</h1>${p ? `<p>${p}</p>` : ''}${c}</div></section>`;
   const adm = () => U.user.role === 'admin';
   const legal = k => { const [t, f] = LEGAL[k]; return `<header class="barra"><a class="redondo" href="#inicio" aria-label="Voltar">${ic('volta', 28)}</a><h1>${t}</h1></header><main class="pag sub" style="gap:20px">${f().map(([a, b]) => `<section><h2>${a}</h2><p style="margin-top:4px">${esc(b)}</p></section>`).join('')}</main>`; };
@@ -91,11 +91,14 @@ export function casa() {
     if (!U) return; if (U.resp) Object.assign(RESPONSAVEL, U.resp); { const k = location.hash.slice(1); if (Object.hasOwn(LEGAL, k)) { app.innerHTML = legal(k); ult = location.hash; scrollTo(0, 0); return; } }
     if (U.anon && !U.setup) { const k = location.hash.slice(1); if (k === 'criar' || k === 'entrar') modo = k; }
     if (U.anon) { app.innerHTML = U.setup ? porta('Primeiro acesso', 'Crie a conta de administrador. Ela cuida de usuários e segurança do app.', formCriar('Criar administrador')) : modo === 'criar' && U.open ? porta('Criar conta', '', formCriar() + '<button class="sublin" data-a="modo" data-k="entrar">Já tenho conta</button>') : porta('Entrar', '', formEntrar() + (U.open ? '<button class="sublin" data-a="modo" data-k="criar">Criar uma conta</button>' : '')) + ''; if (!U.setup && !U.open) $('.porta').insertAdjacentHTML('beforeend', '<p>Primeira vez? Abra o convite que mandaram para você.</p>'); return; }
-    const [v, a] = (location.hash.slice(1) || 'inicio').split('-'), y = scrollY; app.innerHTML = (Object.hasOwn(V, v) ? V[v] : V.inicio)(a); if (location.hash !== ult) { ult = location.hash; scrollTo(0, 0); if (v === 'conta') api('me/devices').then(d => { D = d; if ($('#ap')) $('#ap').innerHTML = aparelhos(); }).catch(() => {}); } else scrollTo(0, y);
+    const [v, a] = (location.hash.slice(1) || 'inicio').split('-'), y = scrollY; if (U.velho && v !== 'inicio') { app.innerHTML = `${barra('')}<p class="espera">Abrindo…</p>`; return; } app.innerHTML = (Object.hasOwn(V, v) ? V[v] : V.inicio)(a); if (location.hash !== ult) { ult = location.hash; scrollTo(0, 0); if (v === 'conta') api('me/devices').then(d => { D = d; if ($('#ap')) $('#ap').innerHTML = aparelhos(); }).catch(() => {}); } else scrollTo(0, y);
   }
-  const entrou = async d => { const c = d.code; U = d; store.limpa(); lembra(d.user); ult = null; history.replaceState(null, '', calc ? '/app#novo' : '/app'); desenha(); if (c) await mostraCodigo(c); };
+  // a lista fica guardada no celular, sem e-mail nem Pix, para aparecer na hora enquanto o servidor responde
+  const guardaU = () => store.set('racha_eu', !U || U.anon ? null : { user: { id: U.user.id, name: U.user.name, role: U.user.role }, groups: U.groups });
+  const emInicio = () => /^(#inicio)?$/.test(location.hash);
+  const entrou = async d => { const c = d.code; U = d; store.limpa(); lembra(d.user); ult = null; hist.troca(calc ? '/app#novo' : '/app'); guardaU(); desenha(); if (c) await mostraCodigo(c); };
   cliques({
-    voltar: () => history.length > 1 && ult !== '' ? history.back() : (location.hash = 'inicio'), modo: d => { history.replaceState(null, '', '#' + d.k); modo = d.k; desenha(); }, tipo: d => { tipo = d.k; for (const b of app.querySelectorAll('[data-a=tipo]')) b.setAttribute('aria-pressed', b.dataset.k === tipo); $('#datas').hidden = tipo !== 'viagem'; }, aba: d => { aba = d.k; desenha(); },
+    voltar: () => { if (hist.n > 0 || hist.de === 'grupo') history.back(); else { hist.troca('#inicio'); desenha(); } }, modo: d => { hist.troca('#' + d.k); modo = d.k; desenha(); }, tipo: d => { tipo = d.k; for (const b of app.querySelectorAll('[data-a=tipo]')) b.setAttribute('aria-pressed', b.dataset.k === tipo); $('#datas').hidden = tipo !== 'viagem'; }, aba: d => { aba = d.k; desenha(); },
     puxa: async () => { const e = document.createElement('div'); e.innerHTML = `<select aria-label="Grupo">${U.groups.map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select>`; try { await janela({ titulo: 'De qual grupo?', texto: 'Só os nomes vêm. Os gastos ficam lá.', sim: 'Trazer nomes', extra: e }, async () => { const d = await api('g/' + e.firstChild.value), n = nomesDe(d.members.filter(m => !m.gone && m.id !== d.me).map(m => m.name).join('\n'), listaG()); nomes = [nomes.trim(), ...n].filter(Boolean).join('\n'); }); $('#gns').value = nomes; $('#gprev').innerHTML = prevG(); } catch (x) { toast(x.message); } },
     sair: async () => { if (store.fila() && !await confirma('Tem gasto que ainda não subiu', 'Há lançamentos esperando internet neste celular. Se sair agora, eles se perdem.', 'Sair mesmo assim', true)) return; try { await api('auth/logout', {}); store.limpa(true); lembra(U.user); location.href = '/app'; } catch (e) { toast(e.message); } },
     apagar: async () => { if (await confirma('Apagar a sua conta?', 'O seu e-mail, Pix e descrição somem de vez. O seu nome continua nos grupos para as contas fecharem.', 'Apagar', true)) try { await api('me/delete', {}); store.limpa(true); location.href = '/app'; } catch (e) { toast(e.message); } },
@@ -124,9 +127,13 @@ export function casa() {
     async pix() { U = { ...U, ...await api('me/pix', { type: $('#ptipo').value, key: $('#pchave').value, name: $('#ptit').value }) }; desenha(); toast(U.user.pix ? 'Pix salvo.' : 'Pix removido.'); },
     async grupo() { const d = await api('groups', { tipo, ...(tipo === 'viagem' && ($('#gini').value || $('#gfim').value) && { ini: $('#gini').value, fim: $('#gfim').value }), name: $('#gnome').value, me: $('#gme').value, members: calc ? calc.nomes.filter(n => n !== $('#gme').value) : listaG() });
       if (calc) { const v = await api('g/' + d.id), id = n => v.members.find(m => m.name === n)?.id, hoje = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10); let falta = 0; for (const g of calc.gastos) try { await api(`g/${d.id}/op`, { op: 'expense.save', id: crypto.randomUUID(), desc: g.desc.length < 4 ? 'Gasto ' + g.desc : g.desc, date: hoje, payer: id(g.pagou), total: g.total, split: { mode: 'equal', who: g.quem.map(id) } }); } catch { falta++; } store.set('rachacalc', null); if (falta) alert(`${falta} gastos não entraram. Confira na aba Gastos.`); }
-      location.href = `/g/${d.id}#galera`; },
+      if (hist.i) hist.marca('lista'); location.replace(`/g/${d.id}#galera`); },
   });
   addEventListener('hashchange', desenha);
+  app.addEventListener('click', e => { if (e.target.closest('a[href^="/g/"]')) hist.marca('lista'); });
+  // voltou pela seta: a página já estava pronta, só atualiza os valores
+  addEventListener('pageshow', e => { if (!e.persisted || !U) return; const c = store.get('racha_eu', null); if (c && !U.anon) { U.groups = c.groups; if (emInicio()) desenha(); } api('me').then(d => { const troca = !!d.anon !== !!U.anon || d.user?.id !== U.user?.id; if (!troca && d.anon) return; U = troca ? d : { ...U, ...d }; guardaU(); if (troca || emInicio()) desenha(); }).catch(() => {}); });
   if (link) { desenha(); api('auth/link?t=' + link.t).then(r => { Object.assign(link, r); desenha(); }).catch(e => { link = null; api('me').then(d => { U = d; desenha(); toast(e.message); }); }); }
-  else api('me').then(d => { U = d; desenha(); }).catch(e => { app.innerHTML = `<div class="casa"><h1>Não deu para abrir</h1><p>${esc(e.message)}</p><a class="btn az" href="/app">Tentar de novo</a></div>`; });
+  else { const c = store.get('racha_eu', null); if (c && !Object.hasOwn(LEGAL, location.hash.slice(1))) { U = { ...c, velho: true }; desenha(); }
+    api('me').then(d => { U = d; guardaU(); desenha(); }).catch(e => { if (U?.velho && emInicio() && e instanceof Net) { addEventListener('online', () => location.reload(), { once: true }); return toast('Sem internet. Estes são os últimos valores que você viu.'); } app.innerHTML = `<div class="casa"><h1>Não deu para abrir</h1><p>${esc(e.message)}</p><a class="btn az" href="/app">Tentar de novo</a></div>`; }); }
 }

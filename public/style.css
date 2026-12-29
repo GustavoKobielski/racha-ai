@@ -152,3 +152,6 @@ textarea{width:100%;font:inherit;font-weight:500;color:inherit;border:1.5px soli
 .btn{overflow-wrap:anywhere}.contas>li>span:first-child,.contas .cresce{overflow-wrap:anywhere}
 .linha>.num,.contas>li>.num{flex:none}.vermais{margin-top:18px;background:#ffffff24!important;color:#fff!important}.quem button[hidden]{display:none}
 .gastoc .linha .mut{flex:none}[data-fechado] [data-a=grupo],[data-fechado] [data-a=grupo]+p{display:none}
+/* resposta ao toque, e o "Abrindo" só aparece se demorar */
+.btn:active,.item:active,.redondo:active,.links a:active,nav a:active{opacity:.7}
+@media(prefers-reduced-motion:no-preference){.espera{animation:surge .2s .45s both}@keyframes surge{from{opacity:0}}}

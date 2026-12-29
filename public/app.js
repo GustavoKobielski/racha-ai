@@ -1,5 +1,5 @@
 import { brl, computeShares, checkPayers, paidBy, balances, acertos, dividas, pixCode } from './calc.js';
-import { app, bolha, janela, $, esc, store, hora, Net, api, toast, confirma, copiar, mandar, barra, formularios, cliques, estaOcupado, quando } from './base.js';
+import { app, bolha, janela, $, esc, store, hist, hora, Net, api, toast, confirma, copiar, mandar, barra, formularios, cliques, estaOcupado, quando } from './base.js';
 import { casa, formEntrar, formCriar, fazLogin, lerCriar, lembra, AJUDA } from './conta.js';
 import { entende } from './rapido.js';
 import { ic } from './icons.js';
@@ -18,9 +18,9 @@ const gid = location.pathname.match(/^\/g\/([a-z2-9]+)/)?.[1];
 let S = null;            // estado que veio do servidor
 let out = gid ? store.get('racha_fila_' + gid, []) : []; // lançamentos esperando a internet
 let inv = null; // link pessoal: identifica a pessoa sem perguntar quem é
-if (gid) { const h = location.hash.match(/^#eu-([a-z2-9]{20})$/); inv = store.get('racha_inv_' + gid, null); if (h) { inv = h[1]; store.set('racha_inv_' + gid, inv); history.replaceState(null, '', location.pathname); } }
+if (gid) { const h = location.hash.match(/^#eu-([a-z2-9]{20})$/); inv = store.get('racha_inv_' + gid, null); if (h) { inv = h[1]; store.set('racha_inv_' + gid, inv); hist.troca(location.pathname); } }
 let lk = gid ? store.get('racha_lk_' + gid, null) : null; // link do grupo, igual para todo mundo
-if (gid) { const h = location.hash.match(/^#entrar-([a-z2-9]{20})$/); if (h) { lk = h[1]; store.set('racha_lk_' + gid, lk); history.replaceState(null, '', location.pathname); } }
+if (gid) { const h = location.hash.match(/^#entrar-([a-z2-9]{20})$/); if (h) { lk = h[1]; store.set('racha_lk_' + gid, lk); hist.troca(location.pathname); } }
 const par = () => inv ? `?inv=${inv}` : lk ? `?link=${lk}` : '';
 let confereInv = !!(inv || lk);
 let online = true, F = null, P = null, filtro = 'todos', busca = '', entrando = null;
@@ -29,6 +29,7 @@ function setState(d) {
   if (!d) return; S = d; online = true;
   if (d.locked) return; inv = lk = null; store.set('racha_inv_' + gid, null); store.set('racha_lk_' + gid, null);
   store.set('racha_cache_' + gid, d);
+  { const u = store.get('racha_eu', null), g = u?.groups.find(x => x.id === gid); if (g) { Object.assign(g, { name: S.name, closed: S.closed, people: ativos().length, bal: conta().b[S.me].bal }); store.set('racha_eu', u); } } // a lista de grupos já mostra o valor novo
 }
 const saveOut = () => store.set('racha_fila_' + gid, out.length ? out : null);
 const M = id => S.members.find(m => m.id === id) || { id, name: '?', color: 6 };
@@ -138,12 +139,13 @@ const porDia = l => { let u = '', h = ''; for (const e of l.sort(porData)) { if 
 const feito = new WeakMap(), comigo = (e, id) => { let m = feito.get(e); if (!m) { m = {}; for (const d of dividas(e)) if (d.to === S.me) m[d.from] = (m[d.from] || 0) + d.total; else if (d.from === S.me) m[d.to] = (m[d.to] || 0) - d.total; feito.set(e, m); } return m[id] || 0; };
 // cada lançamento que entra na conta entre você e a pessoa
 const itens = id => vivos().map(e => [e, comigo(e, id)]).filter(q => q[1]).sort((a, b) => porData(a[0], b[0])).map(([e, q]) => `<li class="n"><a class="liso cresce" href="#gasto-${esc(e.id)}">${e.kind === 'pay' ? 'Acerto' : esc(e.desc)}<br><span class="mut peq">${e.kind === 'pay' ? `${nm(e.from)} pagou` : quemPagou(e)}</span></a><span class="num ${cor(q)}">${sinal(q)}</span></li>`).join('');
+const confirmaPag = e => `<div class="par"><button class="btn az peqb" data-a="caiu" data-id="${esc(e.id)}" data-rev="${e.rev}">Caiu, confirmar</button>${e.flag ? '' : `<button class="btn peqb" data-a="naocaiu" data-id="${esc(e.id)}">Não caiu</button>`}</div>`;
 function cartao(t) {
   const devo = t.from === S.me, rec = t.to === S.me, meu = devo || rec;
   const frase = devo ? `Você paga ${esc(M(t.to).name)}` : rec ? `${esc(M(t.from).name)} paga você` : `${esc(M(t.from).name)} paga ${esc(M(t.to).name)}`;
   const cv = M(t.from).inv, zap = `Oi ${M(t.from).name}! No racha do ${S.name} falta você me passar ${brl(t.total)}. ${cv ? 'Veja o que foi cada coisa, sem criar conta (o link é só seu, não repasse)' : 'Os detalhes estão aqui'}: ${location.origin}/g/${gid}${cv ? '#eu-' + cv : ''}`, av1 = espera().find(e => e.from === t.from && e.to === t.to);
   return `<div class="acerto"><div class="linha">${av(t.from, 'm')}<span class="cresce"><b>${frase}</b></span><span class="num ${devo ? 'neg' : rec ? 'pos' : ''}">${brl(t.total)}</span></div>
-  ${av1 ? `<p class="aviso">${devo ? `Você avisou que pagou ${brl(av1.total)}. Falta ${esc(M(t.to).name)} confirmar.` : rec ? `${esc(M(t.from).name)} avisou que pagou ${brl(av1.total)}. Confira no seu banco e confirme no Início.` : `Pagamento de ${brl(av1.total)} esperando ${esc(M(t.to).name)} confirmar.`}</p>` : ''}${(meu || admin()) && !(av1 && !devo) ? `<div class="par">${devo ? av1 ? `<a class="btn peqb" href="#gasto-${esc(av1.id)}">Ver o aviso</a>` : `<a class="btn az peqb" href="#pagar-${t.from}-${t.to}">${M(t.to).pix ? 'Pagar com Pix' : 'Pagar'}</a>` : `<a class="btn peqb" href="#pagar-${t.from}-${t.to}">Já foi pago</a>`}${rec ? `<a class="btn peqb" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(zap)}">Cobrar no Whats</a>` : ''}</div>` : ''}${meu && location.hash !== `#pessoa-${devo ? t.to : t.from}` ? `<details ${devo ? 'open' : ''}><summary class="txt">O que foi cada coisa</summary><ul class="contas itens">${itens(devo ? t.to : t.from)}</ul></details>` : ''}</div>`;
+  ${av1 ? `<p class="aviso">${devo ? `Você avisou que pagou ${brl(av1.total)}. Falta ${esc(M(t.to).name)} confirmar.` : rec ? `${esc(M(t.from).name)} avisou que pagou ${brl(av1.total)}. Confira no seu banco.` : `Pagamento de ${brl(av1.total)} esperando ${esc(M(t.to).name)} confirmar.`}</p>` : ''}${av1 && rec && !av1.wait ? confirmaPag(av1) : ''}${(meu || admin()) && !(av1 && !devo) ? `<div class="par">${devo ? av1 ? `<a class="btn peqb" href="#gasto-${esc(av1.id)}">Ver o aviso</a>` : `<a class="btn az peqb" href="#pagar-${t.from}-${t.to}">${M(t.to).pix ? 'Pagar com Pix' : 'Pagar'}</a>` : `<a class="btn peqb" href="#pagar-${t.from}-${t.to}">Já foi pago</a>`}${rec ? `<a class="btn peqb" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(zap)}">Cobrar no Whats</a>` : ''}</div>` : ''}${meu && location.hash !== `#pessoa-${devo ? t.to : t.from}` ? `<details ${devo ? 'open' : ''}><summary class="txt">O que foi cada coisa</summary><ul class="contas itens">${itens(devo ? t.to : t.from)}</ul></details>` : ''}</div>`;
 }
 // ---------- telas ----------
 const dicaRapida = t => {
@@ -151,10 +153,16 @@ const dicaRapida = t => {
   const r = entende(t, ativos(), S.me, today()), n = r.who ? r.who.length : ativos().length; if (!r.total) return 'Falta o valor.';
   return `<b>${esc(r.desc || 'Sem nome')}</b>, ${brl(r.total)}, ${nm(r.payer)} pagou${r.date !== today() ? `, ${dia(r.date).toLowerCase()}` : ''}, dividido entre ${r.who && n <= 3 ? lista(r.who.map(nm)) : n}`;
 };
-// Os dois passes, com o preço por pessoa: é assim que a galera decide
+// Mostra primeiro só o passe que serve para o tamanho do grupo. O resto fica em Outras opções.
 function passes() {
-  const p = S.plano, n = ativos().length; if (!p.pix) return '';
-  return `<section><h2>Um paga, todo mundo usa</h2><ul class="tem"><li>${ic('ok', 20)}Gastos à vontade</li><li>${ic('ok', 20)}Foto do recibo em cada gasto</li><li>${ic('ok', 20)}Pagamento único, não renova sozinho</li><li>${ic('ok', 20)}7 dias para desistir e receber de volta</li></ul><div class="acertos">${[...(n > p.gente ? [] : [['avulso', 'Passe da viagem', `${p.dias} dias, até ${p.gente} pessoas`], ['anual', 'Passe do ano', `12 meses, até ${p.gente} pessoas`]]), ['evento', 'Evento', `${Math.max(120, p.dias)} dias, até ${p.gentee} pessoas. Formatura, excursão, retiro`]].map(([k, t, q]) => `<div class="acerto"><div class="linha"><div class="cresce"><h2>${t}</h2><p class="mut peq">${q}</p></div><div class="fim"><span class="num" style="font-size:26px">${brl(n > 1 ? Math.ceil(p[k] / n) : p[k])}</span>${n > 1 ? `<br><span class="mut peq">por pessoa</span>` : ''}</div></div>${n > 1 ? `<p class="mut peq">${brl(p[k])} no total. Depois dá para rachar com os ${n} em um toque.</p>` : ''}<button class="btn ${k === 'avulso' ? 'am' : ''}" data-a="comprar" data-k="${k}">Liberar por ${brl(p[k])}</button></div>`).join('')}</div>${p.fala ? `<div class="acerto" style="margin-top:12px"><div class="linha"><div class="cresce"><h2>Evento gigante</h2><p class="mut peq">Mais de ${p.gentee} pessoas, ou algo sob medida</p></div><b>Sob consulta</b></div><a class="btn" target="_blank" rel="noopener" href="${esc(linkFala(p.fala))}">Falar com a gente</a></div>` : ''}<button class="txt" data-a="pedegalera">${ic('manda', 20)} Perguntar no grupo quem topa rachar</button></section>`;
+  const p = S.plano, n = ativos().length, cada = v => brl(Math.ceil(v / n)); if (!p.pix) return '';
+  const T = { avulso: ['Passe da viagem', `Vale ${p.dias} dias, para até ${p.gente} pessoas`], anual: ['Passe do ano', `Vale 12 meses, para até ${p.gente} pessoas`], evento: ['Evento', `Vale ${Math.max(120, p.dias)} dias, para ${p.gente + 1} a ${p.gentee} pessoas`] };
+  const grande = n > p.gente, conta = k => k === 'evento' && !grande ? `Com ${p.gentee} pessoas, dá ${brl(Math.ceil(p.evento / p.gentee))} para cada.` : n > 1 ? `Rachando entre vocês ${n}, dá <b>${cada(p[k])}</b> para cada.` : '';
+  const cx = (k, forte) => `<div class="acerto"><div class="linha"><div class="cresce"><h2>${T[k][0]}</h2><p class="mut peq">${T[k][1]}</p></div><span class="num" style="font-size:${forte ? 30 : 22}px">${brl(p[k])}</span></div>${conta(k) ? `<p>${conta(k)}</p>` : ''}<button class="btn ${forte ? 'am' : ''}" data-a="comprar" data-k="${k}">${forte ? 'Liberar o grupo' : 'Escolher este'}</button></div>`;
+  const certo = grande ? 'evento' : S.tipo === 'casa' ? 'anual' : 'avulso', outros = (grande ? [] : ['avulso', 'anual', 'evento']).filter(k => k !== certo);
+  return `<section><h2>Um paga, todo mundo usa</h2><ul class="tem"><li>${ic('ok', 20)}Gastos à vontade, com foto do recibo</li><li>${ic('ok', 20)}Paga uma vez só, não renova sozinho</li><li>${ic('ok', 20)}7 dias para desistir e receber de volta</li></ul>${cx(certo, true)}
+  <button class="txt" data-a="pedegalera">${ic('manda', 20)} Perguntar no grupo quem topa rachar</button>
+  <details><summary class="txt">Outras opções</summary><div class="acertos" style="margin-top:8px">${outros.map(k => cx(k)).join('')}${p.fala ? `<div class="acerto"><div class="linha"><div class="cresce"><h2>Evento gigante</h2><p class="mut peq">Mais de ${p.gentee} pessoas</p></div><b>Sob consulta</b></div><a class="btn" target="_blank" rel="noopener" href="${esc(linkFala(p.fala))}">Falar com a gente</a></div>` : ''}</div></details></section>`;
 }
 const V = {
   inicio() {
@@ -176,7 +184,7 @@ const V = {
     <main class="pag">${avisos()}${S.closed ? `<div class="aviso">${ic('ok')}<span>Grupo encerrado. Falta só acertar o que ficou.</span></div>` : ''}
     ${(p => p?.nome === 'gratis' && !p.pede && (p.uso.gastos >= p.gastos * .7) ? `<a class="aviso liso" href="#plano"><span class="cresce">${p.uso.gastos >= p.gastos ? 'Acabaram os gastos do plano grátis.' : `Restam ${p.gastos - p.uso.gastos} gastos no plano grátis.`} <b>Ver passes</b></span>${ic('vai', 20)}</a>` : '')(S.plano)}
     ${fazer.length ? `<section><h2 class="tit">Para fazer</h2><div class="links">${fazer.map(([h, t, x]) => `<a href="${h}">${t}<span>${x}</span></a>`).join('')}</div></section>` : ''}
-    ${conf.length ? `<section><div class="cab"><h2>Caiu na sua conta?</h2></div><div class="acertos">${conf.map(e => `<div class="acerto"><div class="linha">${av(e.from, 'm')}<b class="cresce">${esc(M(e.from).name)} disse que pagou</b><span class="num pos">${brl(e.total)}</span></div><p class="mut peq">Olhe no seu banco antes de confirmar. Só depois disso a dívida some.</p>${e.flag ? '<p class="peq neg">Você avisou que não caiu.</p>' : ''}<div class="par"><button class="btn az peqb" data-a="caiu" data-id="${esc(e.id)}" data-rev="${e.rev}">Caiu, confirmar</button>${e.flag ? '' : `<button class="btn peqb" data-a="naocaiu" data-id="${esc(e.id)}">Não caiu</button>`}</div></div>`).join('')}</div></section>` : ''}
+    ${conf.length ? `<section><div class="cab"><h2>Caiu na sua conta?</h2></div><div class="acertos">${conf.map(e => `<div class="acerto"><div class="linha">${av(e.from, 'm')}<b class="cresce">${esc(M(e.from).name)} disse que pagou</b><span class="num pos">${brl(e.total)}</span></div><p class="mut peq">Olhe no seu banco antes de confirmar. Só depois disso a dívida some.</p>${e.flag ? '<p class="peq neg">Você avisou que não caiu.</p>' : ''}${confirmaPag(e)}</div>`).join('')}</div></section>` : ''}
     ${devo.length ? `<section><div class="cab"><h2>Você precisa pagar</h2></div><div class="acertos">${devo.map(cartao).join('')}</div></section>` : ''}
     ${S.closed ? '' : `<form data-f="rapido" class="rapido"><label for="rap"><h2>O que você pagou?</h2></label><div class="linha"><input type="text" id="rap" maxlength="160" placeholder="cerveja 80" autocomplete="off" enterkeyhint="go"><button class="btn am" aria-label="Registrar">${ic('mais')}</button></div><p class="mut peq" id="rapd">${dicaRapida('')}</p></form>`}
     ${er.length ? `<div class="aviso erro"><span class="cresce">${er.length === 1 ? `Avisaram que tem erro em <b>${esc(er[0].desc || 'um acerto')}</b>.` : `Tem ${er.length} lançamentos marcados com erro.`}</span><a class="txt" href="#${er.length === 1 ? 'gasto-' + esc(er[0].id) : 'gastos'}">Ver</a></div>` : ''}
@@ -395,11 +403,19 @@ function render(mesma, forcar) {
   // conta como visto só o que ficou mesmo na tela por uns segundos
   clearTimeout(vendo); if (v === 'inicio' || v === 'gastos') { const m = Math.max(0, ...S.entries.map(e => e.at)); vendo = setTimeout(() => { if (!document.hidden) store.set('racha_visto_' + gid, Math.max(m, store.get('racha_visto_' + gid, 0))); }, 2500); }
 }
-let passos = 0, vendo;
-const ir = (h, troca) => { if (troca) { history.replaceState(null, '', '#' + h); render(); } else location.hash = h; };
-const voltar = () => { if (passos > 0) history.back(); else ir('inicio', true); };
-addEventListener('hashchange', () => { passos++; render(); });
-addEventListener('popstate', () => { passos = Math.max(0, passos - 2); });
+let vendo;
+const ir = (h, troca) => { if (troca) { hist.troca('#' + h); render(); } else location.hash = h; };
+const voltar = () => { if (hist.n > 0) history.back(); else ir('inicio', true); };
+addEventListener('hashchange', () => render());
+// Sair para a lista: se a pessoa veio dela, volta para a mesma página, que já está pronta. Senão, troca de página sem empilhar.
+let saindo; addEventListener('pagehide', () => clearTimeout(saindo));
+if (gid) app.addEventListener('click', e => {
+  const a = e.target.closest('a[href]'), h = a?.getAttribute('href'); if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (h === '/app') { e.preventDefault(); if (hist.de !== 'lista') return location.replace('/app'); saindo = setTimeout(() => location.replace('/app'), 1500); history.go(-(hist.n + 1)); }
+  else if (h.startsWith('/app#')) hist.marca('grupo');
+  // abas não empilham: o voltar do celular vai da aba para o início, e do início para a lista
+  else if (a.closest('nav') && h !== '#novo' && ['gastos', 'acertos', 'galera'].includes(rota()[0])) { e.preventDefault(); if (h === '#inicio' && hist.i) history.back(); else ir(h.slice(1), true); }
+});
 
 // Mensagem pronta para o grupo do WhatsApp: todo mundo fica sabendo na hora
 function avisa(e) {
@@ -416,7 +432,7 @@ const A = {
   naocaiu: d => op({ op: 'entry.comment', id: d.id, text: 'Esse pagamento ainda não caiu na minha conta.', flag: true }, 'Avisado. A dívida continua valendo.'),
   rachaplano: d => { F = { ...rascunho(), id: newId(), total: S.plano[d?.k || 'avulso'], desc: 'Passe do Racha Aí', payer: S.me, who: ativos().map(m => m.id), mode: 'equal', cat: 'outros', auto: false }; guarda(); if (location.hash === '#novo') render(true, true); else ir('novo'); }, comprar: async d => { const p = S.plano, v = p[d.k], e = document.createElement('div'); e.innerHTML = `<p class="mut peq">1. Copie o código e pague no app do banco. Confira se aparece <b></b>.</p><button type="button" class="btn am cheio" style="margin:12px 0">Copiar código Pix</button><p class="mut peq">2. Pagou? Toque em Já paguei e o grupo é liberado na hora.</p>`; e.querySelector('b').textContent = p.pix.name; e.querySelector('button').onclick = () => copiar(pixCode(p.pix, v), 'Código Pix copiado. Cole no app do banco.');
     if (await janela({ titulo: `Pagar ${brl(v)}`, texto: d.k === 'evento' ? `Passe Evento, até ${p.gentee} pessoas.` : d.k === 'anual' ? 'Passe do ano, 12 meses.' : `Passe da viagem, ${p.dias} dias.`, sim: 'Já paguei', nao: 'Voltar', extra: e }, async () => { setState(await api(`g/${gid}/op`, { op: 'plan.ask', k: d.k })); })) { render(true, true); toast(S.plano.nome === 'completo' ? 'Liberado para o grupo todo. Bora lançar.' : 'Avisado. Falta a gente conferir o Pix.', 'Rachar o valor', () => A.rachaplano({ k: d.k })); } },
-  pedegalera: () => { const p = S.plano, n = ativos().length; mandar(`O grátis do nosso racha está acabando. Passe da viagem: ${brl(p.avulso)} para todo mundo, dá ${brl(Math.ceil(p.avulso / n))} por pessoa. Eu pago e lanço no racha?`, `${location.origin}/g/${gid}`, 'Mensagem copiada. Cole no grupo.'); },
+  pedegalera: () => { const p = S.plano, n = ativos().length, k = n > p.gente ? 'evento' : S.tipo === 'casa' ? 'anual' : 'avulso'; mandar(`O grátis do nosso racha está acabando. Para liberar para todo mundo custa ${brl(p[k])}, dá ${brl(Math.ceil(p[k] / n))} para cada um dos ${n}. Eu pago e lanço no racha?`, `${location.origin}/g/${gid}`, 'Mensagem copiada. Cole no grupo.'); },
   semconta: () => { cad = !cad; render(false, true); scrollTo(0, 0); }, pixconv: d => { const t = S.conta[d.i]; copiar(pixCode(t.pix, t.total), 'Código Pix copiado. Cole no app do banco.'); },
   recarrega: () => location.reload(), voltar, ir: d => ir(d.h), tentar: async () => { await refresh(true); toast(out.length ? 'Ainda sem internet.' : 'Tudo salvo no servidor.'); },
   descartar: d => { out = out.filter(o => o.id !== d.id); saveOut(); render(true, true); },
@@ -425,7 +441,7 @@ const A = {
   ...AJUDA(async () => { location.href = '/app#conta'; }),
   outro: d => { entrando = !!d.k; render(false, true); }, aceita: async () => { try { setState(await api(`g/${gid}/join`, { inv })); atual = ''; render(false, true); toast('Você entrou no grupo.'); } catch (e) { $('#ja').textContent = e.message; } }, trocaconta: async () => { try { await api('auth/logout', {}); await refresh(true); render(false, true); } catch (e) { toast(e.message); } },
   encerra: async () => { const f = !S.closed; if (!f || await confirma('Encerrar o grupo?', 'Ninguém mais lança, edita ou apaga gasto. Os pagamentos continuam liberados, e você pode reabrir.', 'Encerrar')) op({ op: 'group.close', on: f }, f ? 'Grupo encerrado.' : 'Grupo reaberto.'); },
-  sairg: async () => { if (await confirma('Sair do grupo?', 'Para voltar, você vai precisar de um convite novo.', 'Sair', true)) try { await api(`g/${gid}/op`, { op: 'member.leave' }); store.set('racha_cache_' + gid, null); location.href = '/app'; } catch (e) { toast(e.message); } },
+  sairg: async () => { if (await confirma('Sair do grupo?', 'Para voltar, você vai precisar de um convite novo.', 'Sair', true)) try { await api(`g/${gid}/op`, { op: 'member.leave' }); store.set('racha_cache_' + gid, null); store.set('racha_eu', null); location.replace('/app'); } catch (e) { toast(e.message); } },
   passaadm: async d => { if (await confirma(`Passar a administração para ${M(d.id).name}?`, 'Você deixa de administrar este grupo. Só essa pessoa pode devolver.', 'Passar')) op({ op: 'group.admin', id: d.id }, 'Administração passada.'); },
   desliga: async d => { if (await confirma(`Desligar a conta de ${M(d.id).name}?`, 'Use se outra pessoa entrou no lugar dela. A conta perde o acesso a este grupo e você manda um convite novo.', 'Desligar', true)) op({ op: 'member.unlink', id: d.id }, 'Desligado. Agora mande um convite novo.'); },
   acesso: async d => { if (!M(d.id).inv && !await op({ op: 'member.invite', id: d.id })) return; const m = M(d.id); if (m.inv) mandar(`${m.name}, esse é o seu convite para o racha do ${S.name}. Ele já entra como você, então não repassa:`, `${location.origin}/g/${gid}#eu-${m.inv}`, `Convite de ${m.name} copiado. Mande só para essa pessoa.`); },
@@ -526,9 +542,16 @@ if (gid) formularios(E, x => { if (x.status === 401) refresh(true); });
 if (!gid) casa();
 else {
   const c = store.get('racha_cache_' + gid, null); if (c) { S = c; render(); }
+  else { const g = store.get('racha_eu', null)?.groups.find(x => x.id === gid); if (g) app.innerHTML = `<section class="mar"><div class="topo"><a class="redondo" href="/app" aria-label="Meus grupos">${ic('volta')}</a><h1 class="corta">${esc(g.name)}</h1></div></section><p class="espera" style="padding-top:20vh">Abrindo…</p>`; }
   refresh().then(() => { if (!atual && !S?.locked) render(false, true); });
-  // procura novidade a cada 12 s enquanto a pessoa mexe; parado, a cada 1 min. Economiza o plano grátis.
-  let mexeu = Date.now(), olhou = Date.now(); for (const x of ['pointerdown', 'keydown', 'scroll']) addEventListener(x, () => { mexeu = Date.now(); }, { passive: true });
-  setInterval(() => { const n = Date.now(); if (document.hidden || estaOcupado() || !S || (S.locked && !S.pedido) || n - olhou < (n - mexeu < 12e4 ? 11500 : 6e4)) return; olhou = n; refresh(); }, 4000);
+  // procura novidade a cada 12 s enquanto a pessoa mexe, depois vai espaçando; 10 min parado, espera a pessoa voltar. Cada consulta custa crédito.
+  let mexeu = Date.now(), olhou = Date.now(); for (const x of ['pointerdown', 'keydown', 'scroll']) addEventListener(x, () => { const n = Date.now(), dormia = n - mexeu > 12e4; mexeu = n; if (dormia && !estaOcupado()) { olhou = n; refresh(); } }, { passive: true });
+  setInterval(() => { const n = Date.now(); if (document.hidden || estaOcupado() || !S || (S.locked && !S.pedido) || n - olhou < ((p => p < 3e4 ? 11500 : p < 12e4 ? 3e4 : p < 6e5 ? 9e4 : 1 / 0)(n - mexeu))) return; olhou = n; refresh(); }, 4000);
   addEventListener('online', () => refresh()); document.addEventListener('visibilitychange', () => { if (!document.hidden && !estaOcupado()) refresh(); });
+}
+// Guarda o app no celular: abre na hora e também sem sinal. Os dados continuam vindo do servidor.
+if ('serviceWorker' in navigator) {
+  const tinha = !!navigator.serviceWorker.controller; let foi = false, olhei = Date.now();
+  navigator.serviceWorker.register('/sw.js').then(r => document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - olhei > 36e5) { olhei = Date.now(); r.update().catch(() => {}); } })).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!tinha || foi) return; foi = true; if (performance.now() < 12000 && !estaOcupado() && !document.querySelector('dialog') && ![...app.querySelectorAll('input:not([type=hidden]),textarea')].some(i => i === document.activeElement || (i.value && i.value !== i.defaultValue))) location.reload(); else toast('Saiu uma versão nova do app.', 'Atualizar', () => location.reload()); });
 }
