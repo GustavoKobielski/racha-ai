@@ -26,3 +26,4 @@ test('atalho do "mudou?": só para quem é do grupo e só se nada mudou', async 
   await put('G', `${g}/e/id0`, { id: 'id0', kind: 'exp', total: 7, at: 0 }); assert.equal(await i('ana', v), false); const w = (await f('grupo', { g })).v; await f('del', { st: 'live', k: `${g}/e/id0` }); assert.equal(await i('ana', w), false);
 });
 test('apagar as cópias de uma pessoa não leva as dos outros', async () => { const n = async b => (await f('sql', { q: `SELECT count(*) n FROM copias WHERE base = '${b}'` }))[0].n; await put('C', 'acc/u1x', { id: 'u1x' }); assert.ok(await n('contas/acc/u1')); await f('apagaC', { p: 'contas/acc/u1/' }); assert.equal(await n('contas/acc/u1'), 0); assert.ok(await n('contas/acc/u1x')); });
+test('reler só o que mudou dá o mesmo que ler tudo', async () => { const r = await f('rele', { g }); assert.deepEqual(r.igual, [true, true, true]); assert.ok(r.lidos[0] < 3); });

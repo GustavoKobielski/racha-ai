@@ -11,7 +11,7 @@ const same = (a, b) => a.trim().toLocaleLowerCase('pt-BR') === b.trim().toLocale
 const naoAchei = () => { throw new Err(404, 'Endereço não encontrado.'); };
 
 // ---------- grupo ----------
-const load = async gid => (/^[a-z2-9]{16}$/.test(gid) && await readGroup(gid)) || naoAchei();
+const load = async (gid, antes) => (/^[a-z2-9]{16}$/.test(gid) && await readGroup(gid, antes)) || naoAchei();
 const ativos = d => d.members.filter(m => !m.gone);
 const member = (d, id) => ativos(d).find(m => m.id === id) || bad('Essa pessoa não está mais no grupo.');
 const nome = (d, id) => d.members.find(m => m.id === id)?.name || '?';
@@ -377,7 +377,7 @@ async function handle(req, ctx) {
     if (!Object.hasOwn(ops, b.op)) bad('Ação desconhecida.'); if (COM_SENHA.has(b.op)) K.precisaConfirmar(u);
     await K.limite('op-' + u.id, 600, 10 * MIN, 'Muita coisa em pouco tempo. Espere alguns minutos.'); const cobra = await cobrando();
     const extra = await ops[b.op](d, me, b, plano(d.meta, cobra, ativos(d).length)); if (b.op === 'member.leave') return json({ left: true });
-    return json({ ...view(await load(gid), me, u, cobra), ...(extra?.fora && { fora: extra.fora }), ...(extra?.junto && { junto: true }) });
+    return json({ ...view(await load(gid, d), me, u, cobra), ...(extra?.fora && { fora: extra.fora }), ...(extra?.junto && { junto: true }) });
   }
   naoAchei();
 }
