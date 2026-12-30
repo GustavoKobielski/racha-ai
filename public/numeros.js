@@ -27,17 +27,17 @@ export function demora(entries, hoje) {
 
 // Tudo que o dashboard mostra sobre os gastos de um período ('AAAA-MM' ou null para tudo)
 export function numeros(entries, mes = null) {
-  const ex = entries.filter(e => e.kind === 'exp' && !e.del && (!mes || e.date.startsWith(mes))), usou = {}, pagou = {}, cat = {}, dia = {}, catQuem = {};
+  const ex = entries.filter(e => e.kind === 'exp' && !e.del && (!mes || e.date.startsWith(mes))), usou = {}, pagou = {}, cat = {}, dia = {}, catQuem = {}, catN = {};
   const soma = (o, k, v) => { o[k] = (o[k] || 0) + v; };
   let total = 0;
   for (const e of ex) {
-    const s = sinal(e); total += s * e.total; soma(cat, e.cat, s * e.total); soma(dia, e.date, s * e.total);
+    const s = sinal(e); total += s * e.total; soma(cat, e.cat, s * e.total); soma(catN, e.cat, 1); soma(dia, e.date, s * e.total);
     for (const [i, v] of Object.entries(e.shares)) { soma(usou, i, s * v); soma(catQuem[e.cat] ||= {}, i, s * v); }
     for (const [i, v] of Object.entries(paidBy(e))) soma(pagou, i, s * v);
   }
   const rank = o => Object.entries(o).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
   const gastos = ex.filter(e => !e.back), datas = Object.keys(dia).sort();
-  return { ex, n: gastos.length, total, usou, pagou, cats: rank(cat), topo: Object.fromEntries(Object.entries(catQuem).map(([c, o]) => { const l = rank(o), m = l[0][1]; return [c, { v: m, quem: l.filter(x => m - x[1] <= 1).map(x => x[0]) }]; })), dias: serie(dia, datas), corridos: datas.length ? diasEntre(datas[0], datas.at(-1)) + 1 : 0, maiores: gastos.sort((a, b) => b.total - a.total || b.at - a.at).slice(0, 5), pessoas: Object.keys(usou).filter(i => usou[i]).length };
+  return { ex, n: gastos.length, total, usou, pagou, cats: rank(cat), topo: Object.fromEntries(Object.entries(catQuem).map(([c, o]) => { const l = rank(o), m = l[0][1]; return [c, { v: m, quem: l.filter(x => m - x[1] <= catN[c]).map(x => x[0]) }]; })), dias: serie(dia, datas), corridos: datas.length ? diasEntre(datas[0], datas.at(-1)) + 1 : 0, maiores: gastos.sort((a, b) => b.total - a.total || b.at - a.at).slice(0, 5), pessoas: Object.keys(usou).filter(i => usou[i]).length };
 }
 // Dias seguidos, com os vazios no meio. Passou de 31 dias, junta por mês.
 function serie(dia, datas) {
@@ -60,7 +60,8 @@ export function dupla(entries, eu) {
   }
   const l = Object.entries(p).sort((a, b) => b[1] - a[1]); return l.length && !(l[1] && l[0][1] - l[1][1] < 1e-9) ? { id: l[0][0], vezes: n[l[0][0]] } : null;
 }
-const unico = l => l.length && (l.length === 1 || Math.abs(l[0][1] - l[1][1]) > 1) ? l[0][0] : null; // diferença de 1 centavo é empate
+// cada gasto pode sobrar 1 centavo para alguém: diferença de até 1 centavo por gasto é só arredondamento, então é empate
+const unico = (l, folga = 1) => l.length && (l.length === 1 || Math.abs(l[0][1] - l[1][1]) > folga) ? l[0][0] : null;
 const ordem = o => Object.entries(o).sort((a, b) => b[1] - a[1]);
 // Quem paga mais rápido: já quitou tudo e ninguém empata. Quem mais demora: pelo menos 1 dia de média.
 export const rapido = tempo => { const l = tempo.filter(x => x.pago && !x.aberto).sort((a, b) => a.media - b.media); return tempo.length > 1 && l.length && !(l[1] && l[1].media - l[0].media < .05) ? l[0] : null; };
@@ -70,9 +71,9 @@ export function titulos(es, q, tempo, ids) {
   const T = Object.fromEntries(ids.map(i => [i, []])), da = (id, k, x) => { if (id != null && T[id]) T[id].push({ k, ...x }); }, us = ordem(q.usou).filter(x => x[1] > 0), pg = ordem(q.pagou).filter(x => x[1] > 0), ex = es.filter(e => e.kind === 'exp' && !e.del);
   if (us.length < 2) { for (const i of ids) da(i, 'solo', { v: q.usou[i] || 0 }); return T; }
   const conta = f => { const o = {}; for (const e of ex) { const i = f(e); if (i != null) o[i] = (o[i] || 0) + 1; } return Object.entries(o).sort((a, b) => b[1] - a[1]); }, topo = (l, min) => l.length && l[0][1] >= min && !(l[1] && l[1][1] === l[0][1]) ? l[0] : [];
-  { const i = unico(pg); da(i, 'banco', { v: q.pagou[i] }); } { const r = rapido(tempo), t = lerdo(tempo); if (r) da(r.id, 'raio', { v: r.media }); if (t) da(t.id, 'tartaruga', { v: t.media }); } { const i = unico(us); da(i, 'curtiu', { v: q.usou[i] }); }
+  { const i = unico(pg); da(i, 'banco', { v: q.pagou[i] }); } { const r = rapido(tempo), t = lerdo(tempo); if (r) da(r.id, 'raio', { v: r.media }); if (t) da(t.id, 'tartaruga', { v: t.media }); } { const i = unico(us, q.n); da(i, 'curtiu', { v: q.usou[i] }); }
   for (const [c, x] of q.cats) if (x > 0 && c !== 'outros' && q.topo[c]?.quem.length === 1 && q.topo[c].v > 0) da(q.topo[c].quem[0], c, { v: q.topo[c].v });
-  if (us.at(-2)[1] - us.at(-1)[1] > 1) da(us.at(-1)[0], 'economia', { v: us.at(-1)[1] });
+  if (us.at(-2)[1] - us.at(-1)[1] > q.n) da(us.at(-1)[0], 'economia', { v: us.at(-1)[1] });
   { const [i] = topo(conta(e => new Date(e.at).getHours() < 5 ? e.by : null), 1), e = i && ex.filter(e => e.by === i && new Date(e.at).getHours() < 5).at(-1); if (e) da(i, 'madrugada', { h: `${new Date(e.at).getHours()}h${String(new Date(e.at).getMinutes()).padStart(2, '0')}` }); }
   { const l = ex.filter(e => !e.back).sort((a, b) => a.total - b.total); if (l.length > 2 && l[0].total <= 1000 && l[1].total > l[0].total) da(l[0].by, 'centavo', { v: l[0].total, desc: l[0].desc }); }
   { const [i, n] = topo(conta(e => e.by), 3); da(i, 'contador', { n }); }
@@ -83,4 +84,4 @@ export function titulos(es, q, tempo, ids) {
   for (const [i, v] of us) if (!T[i].some(x => x.k === 'curtiu' || x.k === 'economia')) da(i, 'equilibrio', { v }); return T; // quem ficou na ponta não é o do meio
 }
 const temTodos = (e, ids) => [e.payer, e.from, e.to, ...Object.keys(e.payers || {}), ...Object.keys(e.shares || {})].every(i => i == null || ids.includes(i));
-export const lugar = (o, eu) => { const l = ordem(o).filter(x => x[1] > 0), v = o[eu] || 0; return v > 0 ? { pos: 1 + l.filter(x => x[1] - v > 1).length, de: l.length } : null; };
+export const lugar = (o, eu, folga = 1) => { const l = ordem(o).filter(x => x[1] > 0), v = o[eu] || 0; return v > 0 ? { pos: 1 + l.filter(x => x[1] - v > folga).length, de: l.length } : null; };

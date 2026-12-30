@@ -58,3 +58,11 @@ test('Pix: descobre o tipo da chave', () => {
   for (const [k, t] of Object.entries({ 'bia@x.com': ['email'], '47 99999-0000': ['tel'], '(47) 99999-0000': ['tel'], '+55 47 99999-0000': ['tel'], '529.982.247-25': ['cpf'], '52998224725': ['tel', 'cpf'], '11144477735': ['cpf'], '529.982.247-26': [], '123e4567-e89b-12d3-a456-426614174000': ['rand'], '': [], '123': [], 'bia': [] })) assert.deepEqual(tiposPix(k), t, k);
   let dois = 0; for (let n = 11900000000; n < 11900000400; n++) if (tiposPix(String(n)).length === 2) dois++; assert.ok(dois > 0, 'quando serve para os dois, devolve os dois');
 });
+
+test('diferença que é só arredondamento conta como empate nos títulos', () => {
+  const g = (id, total, a, b) => ({ id, kind: 'exp', desc: id, total, cat: 'bebida', date: '2026-12-10', at: Date.parse('2026-12-10T15:00:00-03:00'), by: 'a', rev: 1, payer: 'a', shares: { a, b } });
+  const perto = [g('x', 101, 51, 50), g('y', 101, 51, 50), g('z', 101, 51, 50)], q = numeros(perto), t = titulos(perto, q, [], ['a', 'b']), tem = (i, c) => t[i].some(x => x.k === c);
+  assert.deepEqual(q.usou, { a: 153, b: 150 }); assert.deepEqual(q.topo.bebida.quem, ['a', 'b']);
+  assert.ok(!tem('a', 'curtiu') && !tem('b', 'economia') && !tem('a', 'bebida')); assert.deepEqual(lugar(q.usou, 'b', q.n), { pos: 1, de: 2 });
+  const longe = [...perto, g('w', 1000, 800, 200)], q2 = numeros(longe), t2 = titulos(longe, q2, [], ['a', 'b']); assert.ok(t2.a.some(x => x.k === 'curtiu') && t2.b.some(x => x.k === 'economia')); assert.deepEqual(lugar(q2.usou, 'b', q2.n), { pos: 2, de: 2 });
+});

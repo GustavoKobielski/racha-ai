@@ -130,10 +130,13 @@ const CENAS = {
   },
   // primeiro dançam como caixa de som, depois param no valor de verdade
   barras(d, G) {
-    const T = barras(d.dados, G), n = Math.max(d.dados.length, 4), alto = n * .56, m = T.ms[d.dest];
-    return { caixa: [n / 2 + .15, alto / 2 + n * .07], cy: alto / 2 + n * .05, alto: .26, solto: 'cubo', treme: t => t > 2.05 && t < 2.3 ? n * .008 : 0, up(t) {
+    const T = barras(d.dados, G), n = Math.max(d.dados.length, 4), alto = n * .56, m = T.ms[d.dest], tx = (t, h, cor) => papel(320, h, (x, w) => { let p = h * .8; x.font = `800 ${p}px Gabarito`; while (x.measureText(t).width > w - 8) x.font = `800 ${p -= 3}px Gabarito`; letra(x, t, p, cor, w / 2, h / 2 + 3); });
+    d.dados.forEach((q, i) => { if (q.rot) { const r = chapa(1.02, .38, tx(q.rot, 120, i === d.dest ? OURO : '#ffffff'), G, T.ms[i].position.x, .17, 1); r.rotation.x = -.72; } }); const vs = d.dados.map((q, i) => q.val ? chapa(1.12, .38, tx(q.val, 108, i === d.dest ? OURO : '#ffffff'), G, T.ms[i].position.x, 0, -.3) : null), poe = () => vs.forEach((v, i) => { if (v) { const b = T.ms[i]; v.position.y = b.position.y + b.userData.h * b.scale.y / 2 + .25; } }), rotulo = d.dados.some(q => q.rot) ? .22 : 0;
+    if (d.fixo) return { caixa: [n / 2 + .22, alto / 2 + .5], cy: alto / 2 - .04, alto: .3, up() { T.cresce(1); G.rotation.y = -.2; poe(); } };
+    return { caixa: [n / 2 + .15, alto / 2 + n * .07], cy: alto / 2 + n * .05, alto: .26 + rotulo * .4, solto: 'cubo', treme: t => t > 2.05 && t < 2.3 ? n * .008 : 0, up(t) {
       G.rotation.y = -.2 + Math.sin(t * .8) * .26; T.ms.forEach((b, i) => { const h = b.userData.h, k = salta(kk(t, 1.5 + i * .05, .55)), e = suave(kk(t, 0, .4)) * alto * (.2 + .7 * Math.abs(Math.sin(t * 7.5 + i * 1.9))), v = Math.max(.02, mix(e, h, k)); b.scale.y = v / h; b.position.y = v / 2; b.scale.x = b.scale.z = 1; });
       if (m && t > 2.2) { const q = pulo(t - 2.2), s = 1 + (q < .25 ? -.07 : .03); m.scale.y *= s; m.scale.x = m.scale.z = 2 - s; m.position.y = m.userData.h * s / 2 + q * n * .085; m.rotation.y = suave(((t - 2.2) * BPM / 2 / 2) % 1) * Math.PI; }
+      poe(); vs.forEach(v => { if (v) v.material.opacity = kk(t, 2, .4); });
     } };
   },
   rosca(d, G) {
