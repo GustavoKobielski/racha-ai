@@ -1,7 +1,6 @@
-import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
-import { promisify } from 'node:util';
+import { randomBytes, timingSafeEqual, createHash, createHmac } from 'node:crypto';
 import { Err, C, G, contas, saved, listar, lerTodos, apagaCopias } from './store.mjs';
-import { problema, problemaEmail, problemaSenha, arruma, REGRA } from '../../public/texto.js';
+import { problema, problemaEmail, arruma, REGRA } from '../../public/texto.js';
 import { normalizePix } from '../../public/calc.js';
 
 export const sha = s => createHash('sha256').update(s).digest('hex');
@@ -10,20 +9,19 @@ export const bad = m => { throw new Err(400, m); };
 export const texto = (v, regra) => { const p = problema(v, REGRA[regra]); if (p) bad(p); return arruma(v); };
 const DIA = 864e5, MIN = 6e4, IDLE = 60 * DIA, MAXS = 180 * DIA, SUDO = 15 * MIN;
 
-// ---- senha: scrypt com custo dentro do recomendado pela OWASP (32 MiB, p=3)
-const kdf = promisify(scrypt), CUSTO = { N: 2 ** 15, r: 8, p: 3, maxmem: 64 * 2 ** 20 };
-const hash = async pw => { const s = randomBytes(16).toString('hex'); return { s, h: (await kdf(pw.normalize('NFKC'), s, 32, CUSTO)).toString('hex') }; };
-const FALSO = { s: '0'.repeat(32), h: '0'.repeat(64) };
-const confere = async (a, pw) => timingSafeEqual(await kdf(String(pw ?? '').slice(0, 128).normalize('NFKC'), a.s, 32, CUSTO), Buffer.from(a.h, 'hex'));
-// Só os 5 primeiros caracteres do hash saem daqui; a senha nunca é enviada. Se o serviço cair, segue sem ele.
-async function vazou(pw) {
-  try {
-    const h = createHash('sha1').update(pw).digest('hex').toUpperCase(), r = await fetch('https://api.pwnedpasswords.com/range/' + h.slice(0, 5), { headers: { 'Add-Padding': 'true' }, signal: AbortSignal.timeout(1500) });
-    return r.ok && (await r.text()).split('\n').some(l => { const [x, n] = l.trim().split(':'); return x === h.slice(5) && +n > 0; });
-  } catch { return false; }
+// ---- senha: o aparelho faz a conta pesada (public/senha.js) e manda só a chave; aqui fica a impressão digital da chave.
+const HEX = (v, n) => typeof v === 'string' && v.length === n && /^[0-9a-f]+$/.test(v);
+const senhaNova = x => HEX(x?.s, 32) && HEX(x?.k, 64) ? { s: x.s, v: sha(x.k) } : bad('Escolha uma senha. Se o erro continuar, atualize a página.');
+const confere = (a, k) => HEX(k, 64) && HEX(a.v, 64) && timingSafeEqual(Buffer.from(sha(k), 'hex'), Buffer.from(a.v, 'hex'));
+const FALSO = { v: '0'.repeat(64) };
+// O tempero de cada conta. Para e-mail que não existe sai um inventado, sempre o mesmo, para não revelar quem tem conta.
+export async function sal(ctx, u, b) {
+  if (u) return u.pw.s;
+  await limite('sal-' + ctx.ip, 320, 10 * MIN, undefined, 8); const m = String(b.email || '').trim().toLowerCase().slice(0, 254);
+  let [seg, i] = await Promise.all([C.get('segredo'), C.get(ekey(m))]); const a = await C.get('acc/' + (i?.uid || 'x'));
+  if (!seg) { await C.put('segredo', { k: randomBytes(32).toString('hex') }, { onlyIfNew: true }); seg = await C.get('segredo'); }
+  return a?.pw?.s || createHmac('sha256', seg.k).update(m).digest('hex').slice(0, 32);
 }
-const VAZOU = 'Essa senha já apareceu em vazamentos na internet. Escolha outra.';
-async function senhaNova(pw, quem) { const p = problemaSenha(pw, quem); if (p) bad(p); if (await vazou(pw)) bad(VAZOU); return hash(pw); }
 
 export const email = v => { v = String(v ?? '').trim().toLowerCase(); const p = problemaEmail(v); if (p) bad(p); return v; };
 const ekey = m => 'mail/' + sha(m);
@@ -73,7 +71,7 @@ export const publico = u => ({ id: u.id, name: u.name, about: u.about, email: u.
 // senão, numa falha dos dados, o primeiro estranho a abrir o site viraria administrador.
 export async function cfg() { const c = await C.get('cfg'), tem = c?.admin && (await contas().getMetadata('acc/' + c.admin) || (await listar(saved, `contas/acc/${c.admin}/`)).length); return { open: !!c?.open, setup: !tem, c }; }
 export async function criaConta(ctx, b, role = 'user', id = rid(10)) {
-  const name = texto(b.name, 'conta'), about = texto(b.about, 'sobre'), mail = email(b.email), pw = await senhaNova(b.password, { email: mail, nome: name }), u = { id, email: mail, name, about, role, pix: null, at: Date.now(), pw };
+  const name = texto(b.name, 'conta'), about = texto(b.about, 'sobre'), mail = email(b.email), pw = senhaNova(b.senha), u = { id, email: mail, name, about, role, pix: null, at: Date.now(), pw };
   if (!await C.put(ekey(mail), { uid: id }, { onlyIfNew: true })) bad('Esse e-mail já tem conta. Entre com ela.');
   try { await C.put('acc/' + id, u, { onlyIfNew: true }); } catch (e) { await contas().delete(ekey(mail)); throw e; }
   await evento(ctx, 'conta', 'criou a conta', u); return u;
@@ -87,7 +85,7 @@ export async function trocaDados(ctx, u, b) {
 export async function primeiroAdm(ctx, b) {
   if (!(await cfg()).setup) throw new Err(404, 'Endereço não encontrado.');
   await limite('setup-' + ctx.ip, 10, 10 * MIN);
-  const id = rid(10); texto(b.name, 'conta'); texto(b.about, 'sobre'); const ps = problemaSenha(b.password, { email: email(b.email), nome: b.name }); if (ps) bad(ps);
+  const id = rid(10); texto(b.name, 'conta'); texto(b.about, 'sobre'); email(b.email); senhaNova(b.senha);
   // só um pedido vence, mesmo que cheguem dois juntos
   let ok; await C.change('cfg', c => { ok = !c?.admin || Date.now() - c.at > MIN; return ok ? { open: false, ...c, admin: id, at: Date.now() } : null; });
   if (!ok) throw new Err(409, 'O administrador acabou de ser criado em outro aparelho.');
@@ -98,17 +96,17 @@ export async function entra(ctx, b) {
   const m = String(b.email || '').trim().toLowerCase().slice(0, 254), par = `par-${m}-${ctx.ip}`;
   await limite('ip-' + ctx.ip, 160, 10 * MIN, undefined, 8); await limite(par, 6, 10 * MIN); await limite('alvo-' + m, 40, 60 * MIN);
   const uid = problemaEmail(m) ? null : (await C.get(ekey(m)))?.uid, u = uid ? await C.get('acc/' + uid) : null, vale = u && !u.deleted;
-  const ok = await confere(vale ? u.pw : FALSO, b.password); // mesmo tempo de resposta com e-mail que não existe
+  const ok = confere(vale ? u.pw : FALSO, b.chave);
   if (!vale || !ok) { await evento(ctx, 'erro', 'errou a senha', vale ? u : null); throw new Err(401, 'E-mail ou senha errados.'); }
   await zera(par); return liberado(ctx, u);
 }
 export async function confirma(ctx, u, pw) {
   await limite('conf-' + u.id, 8, 10 * MIN);
-  if (!await confere(u.pw, pw)) { await evento(ctx, 'erro', 'errou a senha na confirmação', u); throw new Err(401, 'Senha errada.', 'errada'); }
+  if (!confere(u.pw, pw)) { await evento(ctx, 'erro', 'errou a senha na confirmação', u); throw new Err(401, 'Senha errada.', 'errada'); }
   await C.change(u.key, s => s && { ...s, sudo: Date.now() + SUDO });
 }
 export async function trocaSenha(ctx, u, nova) {
-  const pw = await senhaNova(nova, { email: u.email, nome: u.name }); await C.change('acc/' + u.id, a => ({ ...a, pw, pede: null })); await derruba(u.id);
+  const pw = senhaNova(nova); await C.change('acc/' + u.id, a => ({ ...a, pw, pede: null })); await derruba(u.id);
   for (const [k, r] of await lerTodos(contas, await listar(contas, 'link/'))) if (r.uid === u.id) await contas().delete(k);
   await evento(ctx, 'senha', 'trocou a senha', u);
 }
@@ -118,7 +116,7 @@ export async function novoLink(uid) { const t = rid(26); await C.put('link/' + s
 const linkMorto = () => { throw new Err(404, 'Esse link não vale mais. Peça outro para quem administra o app.'); };
 export async function verLink(t) { const r = /^[a-z2-9]{26}$/.test(t || '') ? await C.get('link/' + sha(t)) : null, u = r && !r.usado && r.exp > Date.now() ? await C.get('acc/' + r.uid) : null; return !u || u.deleted || u.blocked ? linkMorto() : u; }
 export async function usaLink(ctx, t, nova) {
-  const u = await verLink(t), p = problemaSenha(nova, { email: u.email, nome: u.name }); if (p) bad(p); if (await vazou(nova)) bad(VAZOU); // senha ruim não gasta o link
+  const u = await verLink(t); senhaNova(nova); // senha ruim não gasta o link
   let ok; await C.change('link/' + sha(t), r => { ok = r && !r.usado; return ok ? { ...r, usado: Date.now() } : null; }); if (!ok) linkMorto();
   await trocaSenha(ctx, u, nova); return u;
 }

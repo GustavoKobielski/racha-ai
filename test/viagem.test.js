@@ -1,7 +1,7 @@
 // Um fim de ano inteiro: 7 pessoas, 6 dias, 150 lançamentos de todo tipo, conferido por uma conta feita à parte
-import test from 'node:test'; import assert from 'node:assert/strict'; import { randomUUID as U } from 'node:crypto'; import { balances, settle } from '../public/calc.js';
+import { tranca } from '../public/senha.js'; import test from 'node:test'; import assert from 'node:assert/strict'; import { randomUUID as U } from 'node:crypto'; import { balances, settle } from '../public/calc.js';
 const B = process.env.BASE || 'http://localhost:8899', P = ['Dona', 'Beto', 'Cris', 'Davi', 'Elis', 'Fabi', 'Guto'];
-const cli = i => { let ck = ''; return async (p, b) => { const r = await fetch(B + '/api/' + p, { method: b ? 'POST' : 'GET', headers: { ...(b && { 'content-type': 'application/json' }), cookie: ck, 'x-test-ip': '10.9.0.' + i }, body: b && JSON.stringify(b) }); const c = r.headers.get('set-cookie'); if (c) ck = c.split(';')[0]; const d = await r.json(); assert.ok(r.ok, d.error); return d; }; };
+const cli = i => { let ck = ''; const f = async (p, b) => { if (b?.password) b = await tranca(p, b, f); const r = await fetch(B + '/api/' + p, { method: b ? 'POST' : 'GET', headers: { ...(b && { 'content-type': 'application/json' }), cookie: ck, 'x-test-ip': '10.9.0.' + i }, body: b && JSON.stringify(b) }); const c = r.headers.get('set-cookie'); if (c) ck = c.split(';')[0]; const d = await r.json(); assert.ok(r.ok, d.error); return d; }; return f; };
 let sem = 7; const R = n => (sem = (sem * 1103515245 + 12345) & 0x7fffffff) % n;
 test('viagem completa bate com a conta de papel', async t => {
   const conta = n => ({ name: n + ' Moraes', about: 'da viagem de fim de ano', email: n.toLowerCase() + '@viagem.com', password: 'areia sol mar ' + n }), cs = P.map((_, i) => cli(i));

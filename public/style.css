@@ -19,7 +19,7 @@ a{color:var(--link)}svg{flex:none;display:block}
 .sub{padding-bottom:calc(40px + env(safe-area-inset-bottom))}
 .pos{color:var(--mais)}.neg{color:var(--menos)}.mut{color:var(--mut)}.peq{font-size:15px}
 .num{font-weight:650;white-space:nowrap;font-variant-numeric:tabular-nums}
-.linha{display:flex;align-items:center;gap:12px}.cresce{flex:1}.fim{margin-left:auto;text-align:right}
+.linha>.btn{flex:none}.linha{display:flex;align-items:center;gap:12px}.cresce{flex:1}.fim{margin-left:auto;text-align:right}
 .corta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 
 /* mar + mesa de plástico amarela */

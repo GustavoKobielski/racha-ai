@@ -86,3 +86,5 @@ export async function repair(gid) {
 export async function guardaFoto(key, b) { await photos().set(key, b, { onlyIfNew: true }); await tenta(() => saved().set('comprovantes/' + key, b, { onlyIfNew: true }), 'cópia da foto falhou ' + key); }
 export async function leFoto(key) { let b = await photos().get(key, { type: 'arrayBuffer' }); if (!b && (b = await saved().get('comprovantes/' + key, { type: 'arrayBuffer' }))) await photos().set(key, b, { onlyIfNew: true }); return b; }
 export async function apagaCopias(prefix) { for (const k of await listar(saved, prefix)) await tenta(() => saved().delete(k), 'apagar cópia'); }
+// Atalho para "mudou alguma coisa?" sem ler o grupo; só o banco da Cloudflare tem.
+export const igualAinda = async () => false;

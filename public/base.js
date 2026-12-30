@@ -17,6 +17,7 @@ export const hist = { get n() { return H.n; }, get de() { return H.de; }, get i(
 
 export class Net extends Error {}
 async function pede(path, body) {
+  if (typeof body?.password === 'string') body = await (await import('./senha.js')).tranca(path, body, pede);
   let r; const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 20000);
   try { r = await fetch('/api/' + path, { method: body ? 'POST' : 'GET', headers: body && { 'content-type': 'application/json' }, body: body && JSON.stringify(body), signal: ctl.signal, credentials: 'same-origin' }); }
   catch { throw new Net('Sem internet agora.'); } finally { clearTimeout(t); }

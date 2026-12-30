@@ -65,7 +65,7 @@ fs.writeFileSync('public/404.html', `<!DOCTYPE html><html lang="pt-BR"><head><me
 fs.writeFileSync('public/robots.txt', LANCADO ? `User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${URL_}/sitemap.xml\n` : 'User-agent: *\nAllow: /\nDisallow: /api/\n');
 fs.writeFileSync('public/sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${LANCADO ? Object.keys(P).map(k => `<url><loc>${URL_}/${k === 'index' ? '' : k}</loc><lastmod>${HOJE}</lastmod></url>`).join('') : ''}</urlset>\n`);
 // Cópia do app no celular. O número muda sozinho quando qualquer arquivo muda, e aí o celular baixa tudo de novo.
-const CASCO = ['app.html', 'style.css', 'gabarito.woff2', 'icone.png', ...['app', 'base', 'calc', 'conta', 'icons', 'legal', 'qr', 'rapido', 'texto'].map(x => x + '.js')];
+const CASCO = ['app.html', 'style.css', 'gabarito.woff2', 'icone.png', ...['app', 'base', 'calc', 'conta', 'icons', 'legal', 'qr', 'rapido', 'texto', 'senha', 'scrypt'].map(x => x + '.js')];
 const SW = v => `// Gerado por scripts/site.mjs. Nunca guarda dados de grupo nem respostas da API.
 const V = 'racha-${v}', ARQ = ${JSON.stringify(CASCO.map(f => '/' + f.replace('.html', '')))};
 const doApp = p => p === '/app' || p.startsWith('/g/');

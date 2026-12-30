@@ -1,4 +1,4 @@
-// Mesma interface de netlify/lib/store.mjs, sobre D1 (banco) e R2 (fotos).
+// Mesma interface de netlify/lib/store.mjs, sobre D1 (banco) e KV (fotos).
 import { env } from 'cloudflare:workers';
 import { createHash } from 'node:crypto';
 
@@ -28,14 +28,16 @@ const tabela = loja => {
   return () => st;
 };
 export const live = tabela('racha'), contas = tabela('contas');
+// Cópias: a chave de fora é "registro/carimbo"
+const parte = k => { const i = k.lastIndexOf('/'); return [k.slice(0, i), k.slice(i + 1)]; };
 const cop = {
-  async get(k) { const r = await sql('SELECT valor FROM copias WHERE chave = ?', k).first(); return r && JSON.parse(r.valor); },
-  async setJSON(k, o) { await sql('INSERT OR REPLACE INTO copias VALUES (?, ?)', k, JSON.stringify(o)).run(); return { modified: true }; },
-  async delete(k) { await sql('DELETE FROM copias WHERE chave = ?', k).run(); },
-  async list({ prefix = '' } = {}) { const [w, a] = faixa(prefix); return { blobs: (await sql(`SELECT chave FROM copias WHERE 1${w} ORDER BY chave`, ...a).all()).results.map(x => ({ key: x.chave })) }; },
+  async get(k) { const r = await sql('SELECT valor FROM copias WHERE base = ? AND em = ?', ...parte(k)).first(); return r && JSON.parse(r.valor); },
+  // tudo o que começa com o prefixo; "a/b/" pega as cópias do próprio registro a/b
+  async list({ prefix = '' } = {}) { const [w, v] = dentro(prefix); return { blobs: (await sql(`SELECT base || '/' || em k FROM copias WHERE ${w} ORDER BY base, em`, ...v).all()).results.map(x => ({ key: x.k })) }; },
 };
+const dentro = p => p.endsWith('/') ? ['(base = ? OR (base >= ? AND base < ?))', [p.slice(0, -1), p, fim(p)]] : p ? ['base >= ? AND base < ?', [p, fim(p)]] : ['1', []];
 export const saved = () => cop;
-export const photos = () => ({ getMetadata: k => env.FOTOS.head('fotos/' + k), get: async k => (await env.FOTOS.get('fotos/' + k))?.arrayBuffer() ?? null, delete: k => env.FOTOS.delete('fotos/' + k) });
+export const photos = () => ({ getMetadata: k => sql('SELECT tamanho FROM fotos WHERE chave = ?', k).first() });
 
 function cofre(st) {
   const put = async (k, o, cond) => (await st().setJSON(k, o, cond)).modified; // a cópia é feita pelo próprio banco
@@ -53,22 +55,43 @@ export const G = cofre(live), C = cofre(contas);
 export const listar = async (st, prefix) => (await st().list({ prefix })).blobs.map(b => b.key);
 export async function lerTodos(st, ks) { if (!ks.length) return []; const m = await st().varios(ks); return ks.filter(k => m.has(k)).map(k => [k, m.get(k)]); }
 
-// O grupo inteiro em uma consulta só: ninguém vê uma conta pela metade.
+// O grupo inteiro numa leitura só: ninguém vê uma conta pela metade.
 export async function readGroup(gid) {
-  const [w, a] = faixa(gid + '/'), { results } = await sql(`SELECT chave, valor FROM registros WHERE loja = 'racha'${w} ORDER BY chave`, ...a).all(), d = { meta: null, members: [], entries: [], inv: {}, ped: [] };
+  const [w, a] = faixa(gid + '/'), [ver, { results }] = await db().batch([sql('SELECT n FROM versoes WHERE grupo = ?', gid), sql(`SELECT chave, valor FROM registros WHERE loja = 'racha'${w} ORDER BY chave`, ...a)]), d = { meta: null, members: [], entries: [], inv: {}, ped: [] };
   for (const { chave, valor } of results) { const [, t, id] = chave.split('/'), o = JSON.parse(valor); if (t === 'meta') d.meta = o; else if (t === 'm') d.members.push(o); else if (t === 'e') d.entries.push(o); else if (t === 'a') d.inv[id] = o; else if (t === 'p') d.ped.push(o); }
   if (!d.meta) { if (results.length) throw new Error('grupo sem cabeçalho ' + gid); return null; }
   d.members.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1)); d.entries.sort((a, b) => a.at - b.at);
-  d.v = createHash('sha1').update(JSON.stringify([d.meta, d.members, d.entries, d.inv, d.ped])).digest('hex').slice(0, 16);
-  return d;
+  d.v = String(ver.results[0]?.n || 0); return d;
+}
+// "Mudou alguma coisa?": só para quem é do grupo, sem ler o grupo inteiro
+export async function igualAinda(gid, v, uid) { return /^\d{1,16}$/.test(v) && !!await sql("SELECT 1 x FROM versoes v JOIN registros r ON r.loja = 'contas' AND r.chave = 'mem/' || ? || '/' || v.grupo AND r.valor->>'left' IS NULL WHERE v.grupo = ? AND v.n = ?", uid, gid, +v).first(); }
+
+// Repõe, a partir da última cópia, o que tiver sumido. Quem trabalha é o banco.
+const REPOE = w => `INSERT OR IGNORE INTO registros (loja, chave, valor, em) SELECT iif(base LIKE 'contas/%', 'contas', 'racha'), iif(base LIKE 'contas/%', substr(base, 8), base), valor, ? FROM (SELECT base, max(em), valor FROM copias WHERE base NOT LIKE 'fotos/%' AND ${w} GROUP BY base) c WHERE NOT EXISTS (SELECT 1 FROM registros r WHERE r.loja = iif(c.base LIKE 'contas/%', 'contas', 'racha') AND r.chave = iif(c.base LIKE 'contas/%', substr(c.base, 8), c.base)) RETURNING chave`;
+async function semEmail() { // o índice de e-mails se refaz pelas contas
+  const { results } = await sql("SELECT a.valor->>'id' id, a.valor->>'email' m FROM registros a WHERE a.loja = 'contas' AND a.chave >= 'acc/' AND a.chave < 'acc0' AND a.valor->>'email' IS NOT NULL AND a.valor->>'deleted' IS NULL AND NOT EXISTS (SELECT 1 FROM registros i WHERE i.loja = 'contas' AND i.chave >= 'mail/' AND i.chave < 'mail0' AND i.valor->>'uid' = a.valor->>'id') LIMIT 100").all(); let n = 0;
+  for (const { id, m } of results) if ((await contas().setJSON('mail/' + createHash('sha256').update(m).digest('hex'), { uid: id }, { onlyIfNew: true })).modified) n++;
+  return n;
 }
 export async function repair(gid) {
-  const conta = gid === 'contas', st = conta ? contas : live, pre = gid + '/', have = new Set(await listar(st, conta ? '' : pre)), l = await listar(saved, pre), last = new Map(); let restored = 0;
-  for (const k of l) last.set(k.slice(0, k.lastIndexOf('/')), k); // já vem em ordem, fica a mais nova
-  for (const [b, k] of last) { const x = conta ? b.slice(pre.length) : b; if (!have.has(x)) { const o = await saved().get(k); if (o && (await st().setJSON(x, o, { onlyIfNew: true })).modified) restored++; } }
-  if (conta) for (const [, a] of await lerTodos(contas, await listar(contas, 'acc/'))) if (a.email && !a.deleted && (await contas().setJSON('mail/' + createHash('sha256').update(a.email).digest('hex'), { uid: a.id }, { onlyIfNew: true })).modified) restored++;
-  return { entries: [...last.keys()].filter(k => k.includes('/e/')).length, versions: l.length, restored };
+  const [w, v] = dentro(gid + '/'), [r, n] = await db().batch([sql(REPOE(w), Date.now(), ...v), sql(`SELECT count(*) v, count(DISTINCT CASE WHEN base LIKE '%/e/%' THEN base END) e FROM copias WHERE ${w}`, ...v)]);
+  return { entries: n.results[0].e, versions: n.results[0].v, restored: r.results.length + (gid === 'contas' ? await semEmail() : 0) };
 }
-export async function guardaFoto(k, b) { for (const p of ['fotos/', 'copia/']) if (!await env.FOTOS.head(p + k)) await env.FOTOS.put(p + k, b); }
-export async function leFoto(k) { const b = await photos().get(k); if (b) return b; const c = await env.FOTOS.get('copia/' + k); if (!c) return null; const x = await c.arrayBuffer(); await env.FOTOS.put('fotos/' + k, x); return x; }
-export async function apagaCopias(p) { const [w, a] = faixa(p); await sql(`DELETE FROM copias WHERE 1${w}`, ...a).run(); }
+// Conferência de toda madrugada, inteira dentro do banco: não pesa por mais grupos que existam.
+export async function noite(agora = Date.now()) {
+  const dia = new Date(agora - 3 * 3600e3).toISOString().slice(0, 10), D = 864e5, lim = "DELETE FROM registros WHERE loja = 'contas' AND chave >= ? AND chave < ? AND valor->>'exp' < ?";
+  const r = await db().batch([
+    sql(REPOE('1'), agora),
+    // retrato do dia, só dos grupos que mudaram, sem chave Pix; guarda 60 dias
+    sql(`INSERT OR REPLACE INTO copias SELECT 'fotos/' || g, ?, json_object('meta', json((SELECT valor FROM registros WHERE loja = 'racha' AND chave = g || '/meta')), 'members', json((SELECT json_group_array(json_remove(valor, '$.pix')) FROM registros WHERE loja = 'racha' AND chave >= g || '/m/' AND chave < g || '/m0')), 'entries', json((SELECT json_group_array(json(valor)) FROM registros WHERE loja = 'racha' AND chave >= g || '/e/' AND chave < g || '/e0'))) FROM (SELECT grupo g FROM versoes WHERE n > ?)`, dia, agora - 1.1 * D),
+    sql("DELETE FROM copias WHERE base >= 'fotos/' AND base < 'fotos0' AND em < ?", new Date(agora - 60 * D).toISOString().slice(0, 10)),
+    sql(lim, 'sess/', 'sess0', agora), sql(lim, 'link/', 'link0', agora), sql(lim, 'lim/', 'lim0', agora),
+    sql("DELETE FROM registros WHERE loja = 'contas' AND chave > ? AND chave < 'log0'", 'log/' + String(9e15 - (agora - 180 * D)).padStart(16, '0')),
+    sql("DELETE FROM registros WHERE loja = 'racha' AND chave LIKE '%/p/%' AND valor->>'at' < ?", agora - 14 * D),
+  ]);
+  return { repostos: r[0].results.length + await semEmail(), dia };
+}
+// A foto é gravada duas vezes; o banco anota que ela existe só depois que as duas entraram.
+export async function guardaFoto(k, b) { if (await photos().getMetadata(k)) return; await Promise.all([env.FOTOS.put('fotos/' + k, b), env.FOTOS.put('copia/' + k, b)]); await sql('INSERT OR IGNORE INTO fotos VALUES (?, ?, ?)', k, b.byteLength, Date.now()).run(); }
+export async function leFoto(k) { if (!await photos().getMetadata(k)) return null; const b = await env.FOTOS.get('fotos/' + k, 'arrayBuffer'); if (b) return b; const c = await env.FOTOS.get('copia/' + k, 'arrayBuffer'); if (c) await env.FOTOS.put('fotos/' + k, c); return c; }
+export async function apagaCopias(p) { const [w, v] = dentro(p); await sql(`DELETE FROM copias WHERE ${w}`, ...v).run(); }

@@ -1,4 +1,4 @@
-import { Err, live, contas, photos, guardaFoto, leFoto, G, C, listar, lerTodos, readGroup, repair } from '../lib/store.mjs';
+import { Err, live, contas, photos, guardaFoto, leFoto, G, C, listar, lerTodos, readGroup, repair, igualAinda } from '../lib/store.mjs';
 import * as K from '../lib/contas.mjs';
 import { computeShares, checkPayers, paidBy, balances, acertos, entreDois, normalizePix, brl } from '../../public/calc.js';
 
@@ -261,12 +261,13 @@ async function handle(req, ctx) {
   // ----- entrar e criar conta
   if (rota === 'me' && !post) { if (u) return json(await euTudo(u)); const c = await K.cfg(); return json({ anon: true, setup: c.setup, open: c.open, ...publicoP(await cobrando()) }); }
   if (rota === 'auth/setup' && post) { const n = await K.primeiroAdm(ctx, b); return json({ ...await euTudo(n), code: await K.novoCodigo(ctx, n) }, 201, await K.sessao(ctx, n)); }
+  if (rota === 'auth/sal' && post) return json({ s: await K.sal(ctx, b.email === undefined ? u : null, b) });
   if (rota === 'auth/login' && post) { const n = await K.entra(ctx, b); if (u) await contas().delete(u.key); return json(await euTudo(n), 200, await K.sessao(ctx, n)); }
   if (rota === 'auth/ask' && post) { await K.pedeAcesso(ctx, b.email); return json({ ok: true }); }
   if (rota === 'auth/recover' && post) { const n = await K.recupera(ctx, b); return json({ ...await euTudo(n), code: await K.novoCodigo(ctx, n) }, 200, await K.sessao(ctx, n)); }
   if (rota === 'auth/link') {
     await K.limite('link-' + ctx.ip, 30, 60 * MIN); if (!post) { const n = await K.verLink(url.searchParams.get('t')); return json({ name: n.name, email: n.email }); }
-    const n = await K.usaLink(ctx, b.token, b.password); return json(await euTudo(n), 200, await K.sessao(ctx, n));
+    const n = await K.usaLink(ctx, b.token, b.senha); return json(await euTudo(n), 200, await K.sessao(ctx, n));
   }
   if (rota === 'auth/signup' && post) {
     // no evento, todo mundo cria conta no mesmo wi-fi: com link válido o limite é por grupo, não por endereço
@@ -280,6 +281,7 @@ async function handle(req, ctx) {
 
   // ----- quem chega num grupo sem ser dele
   if (p[0] === 'g' && !p[2] && !post) {
+    if (u && url.searchParams.get('v') && !url.searchParams.get('inv') && !url.searchParams.get('link') && await igualAinda(p[1], url.searchParams.get('v'), u.id)) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } });
     const inv = url.searchParams.get('inv'), lk = url.searchParams.get('link'); if (inv || lk) await K.limite('conv-' + ctx.ip, 1600, 60 * MIN, undefined, 20); const d = await load(p[1]).catch(e => { if (e.status === 404 && !u) return null; throw e; }), m = u && d && ativos(d).find(x => x.uid === u.id);
     if (m) { if (!inv && !lk && url.searchParams.get('v') === d.v) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } }); return json(view(d, m.id, u, await cobrando())); }
     const l = d && porLink(d, lk);
@@ -293,8 +295,8 @@ async function handle(req, ctx) {
 
   // ----- minha conta
   if (rota === 'auth/logout' && post) { await contas().delete(u.key); return json({ ok: true }, 200, K.cookie('', 0)); }
-  if (rota === 'auth/confirm' && post) { await K.confirma(ctx, u, b.password); return json({ ok: true }); }
-  if (rota === 'auth/password' && post) { K.precisaConfirmar(u); await K.trocaSenha(ctx, u, b.password); return json({ ok: true }, 200, await K.sessao(ctx, u)); }
+  if (rota === 'auth/confirm' && post) { await K.confirma(ctx, u, b.chave); return json({ ok: true }); }
+  if (rota === 'auth/password' && post) { K.precisaConfirmar(u); await K.trocaSenha(ctx, u, b.senha); return json({ ok: true }, 200, await K.sessao(ctx, u)); }
   const eu = async (h = {}) => json(await euTudo(await C.get('acc/' + u.id)), 200, h);
   if (rota === 'auth/code' && post) { K.soAdm(u); K.precisaConfirmar(u); return json({ code: await K.novoCodigo(ctx, u) }); }
   if (rota === 'me' && post) { await K.trocaDados(ctx, u, b); return eu(); }
