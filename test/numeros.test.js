@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { numeros, demora, dupla, titulo, rapido, lerdo, lugar } from '../public/numeros.js'; import { acertos, computeShares, balances, tiposPix } from '../public/calc.js';
+import { numeros, demora, dupla, titulos, rapido, lerdo, lugar } from '../public/numeros.js'; import { acertos, computeShares, balances, tiposPix } from '../public/calc.js';
 let n = 0; const exp = (payer, total, who, date, x = {}) => ({ kind: 'exp', id: 'e' + ++n, at: n, cat: 'outros', payer, total, date, split: { mode: 'equal', who }, shares: computeShares(total, { mode: 'equal', who }).shares, ...x });
 const pay = (from, to, total, date, x = {}) => ({ kind: 'pay', id: 'p' + ++n, at: n, from, to, total, date, ...x }), de = (l, i) => l.find(x => x.id === i);
 test('demora: conta os dias entre o gasto e o pagamento', () => {
@@ -39,12 +39,15 @@ test('retrospectiva: dupla, rápido, lerdo e lugar', () => {
   const t = demora([exp('a', 3000, ['b', 'c', 'd'], '2026-12-01'), pay('b', 'a', 1000, '2026-12-01'), pay('c', 'a', 1000, '2026-12-05')], '2026-12-11'); assert.equal(rapido(t).id, 'b'); assert.equal(lerdo(t).id, 'd'); assert.equal(lerdo(demora([exp('a', 300, ['b', 'c'], '2026-12-01')], '2026-12-09')), null, 'empate não aponta ninguém');
   assert.deepEqual(lugar({ a: 500, b: 499, c: 900, d: 0 }, 'a'), { pos: 2, de: 3 }); assert.deepEqual(lugar({ a: 500, b: 499, c: 900 }, 'b').pos, 2); assert.equal(lugar({ a: 5 }, 'z'), null);
 });
-test('retrospectiva: cada título tem o seu motivo', () => {
-  const T = (l, eu, hoje = '2026-12-01') => titulo(numeros(l), demora(l, hoje), eu), D = '2026-12-01';
-  assert.equal(T([exp('a', 100, ['a'], D)], 'a').k, 'solo'); const l = [exp('a', 3000, ['a', 'b', 'c'], D), exp('b', 500, ['b', 'c'], D, { cat: 'bebida', split: 0, shares: { b: 400, c: 100 } })];
-  assert.deepEqual(T(l, 'a'), { k: 'banco', v: 3000 }); assert.deepEqual(T(l, 'b'), { k: 'curtiu', v: 1400 }); assert.equal(T(l, 'c').k, 'equilibrio');
-  assert.equal(T([exp('a', 2000, ['a', 'b'], D, { shares: { a: 1500, b: 500 } }), exp('a', 400, ['b', 'a'], D, { cat: 'comida', shares: { b: 300, a: 100 } })], 'b').k, 'comida'); assert.equal(T([exp('a', 2000, ['a', 'b'], D, { shares: { a: 1500, b: 500 } })], 'b').k, 'economia');
-  assert.equal(T([exp('a', 3000, ['a', 'b', 'c'], D), pay('b', 'a', 1000, D)], 'b', '2026-12-09').k, 'raio'); assert.equal(T([exp('a', 3000, ['a', 'b', 'c'], D), pay('b', 'a', 1000, D)], 'c', '2026-12-09').k, 'tartaruga');
+test('retrospectiva: cada título sai de um fato', () => {
+  const D = '2026-12-01', A = ['a', 'b', 'c'], T = (l, hoje = D, ids = A) => titulos(l, numeros(l), demora(l, hoje), ids), k = (t, i) => t[i].map(x => x.k), dia = h => new Date(2026, 11, 1, h, 5).getTime(), E = (p, v, w, x) => exp(p, v, w, D, { by: p, at: dia(15), ...x });
+  assert.deepEqual(k(T([E('a', 100, ['a'])], D, ['a']), 'a'), ['solo']);
+  let t = T([E('a', 9000, A), E('b', 500, ['b', 'c'], { cat: 'bebida', shares: { b: 400, c: 100 } }), E('a', 6000, A)]);
+  assert.deepEqual(t.a[0], { k: 'banco', v: 15000 }); assert.deepEqual(t.b[0], { k: 'curtiu', v: 5400 }); assert.ok(k(t, 'b').includes('bebida')); assert.ok(k(t, 'c').includes('carteira') && !k(t, 'b').includes('carteira')); assert.ok(k(t, 'a').includes('credor')); assert.ok(!k(t, 'b').includes('equilibrio')); for (const i of A) assert.ok(t[i].length);
+  t = T([E('a', 3000, A), pay('b', 'a', 1000, D)], '2026-12-09'); assert.equal(k(t, 'b')[0], 'raio'); assert.equal(k(t, 'c')[0], 'tartaruga'); assert.ok(k(t, 'c').includes('devedor'));
+  t = T([E('a', 3000, A), E('b', 200, A, { desc: 'Bala', at: dia(3) }), E('b', 3000, A), E('b', 3000, A)]); assert.deepEqual(t.b.find(x => x.k === 'centavo'), { k: 'centavo', v: 200, desc: 'Bala' }); assert.equal(t.b.find(x => x.k === 'madrugada').h, '3h05'); assert.equal(t.b.find(x => x.k === 'contador').n, 3);
+  t = T([E('a', 3000, ['a', 'b']), E('a', 3000, ['a', 'b']), E('a', 3000, A, { com: [{ by: 'b', flag: true }] })], D, [...A, 'd']); assert.deepEqual(t.c.find(x => x.k === 'fantasma'), { k: 'fantasma', n: 1, t: 3 }); assert.deepEqual(t.d, [{ k: 'fantasma', n: 0, t: 3 }]); assert.equal(t.b.find(x => x.k === 'advogado').n, 1);
+  assert.ok(!Object.values(T([E('a', 200, ['a', 'b']), E('b', 200, ['a', 'b'])], D, ['a', 'b'])).flat().some(x => x.k !== 'equilibrio'), 'tudo igual: ninguém leva título');
 });
 test('Pix: descobre o tipo da chave', () => {
   for (const [k, t] of Object.entries({ 'bia@x.com': ['email'], '47 99999-0000': ['tel'], '(47) 99999-0000': ['tel'], '+55 47 99999-0000': ['tel'], '529.982.247-25': ['cpf'], '52998224725': ['tel', 'cpf'], '11144477735': ['cpf'], '529.982.247-26': [], '123e4567-e89b-12d3-a456-426614174000': ['rand'], '': [], '123': [], 'bia': [] })) assert.deepEqual(tiposPix(k), t, k);

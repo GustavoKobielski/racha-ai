@@ -1,5 +1,5 @@
 // Contas do dashboard. Só lê os lançamentos, sempre em centavos inteiros, e roda no celular.
-import { dividas, paidBy } from './calc.js';
+import { dividas, paidBy, balances } from './calc.js';
 
 const DIA = 864e5, num = d => Date.parse(d + 'T00:00:00Z') / DIA;
 export const diasEntre = (a, b) => Math.max(0, num(b) - num(a));
@@ -65,14 +65,22 @@ const ordem = o => Object.entries(o).sort((a, b) => b[1] - a[1]);
 // Quem paga mais rápido: já quitou tudo e ninguém empata. Quem mais demora: pelo menos 1 dia de média.
 export const rapido = tempo => { const l = tempo.filter(x => x.pago && !x.aberto).sort((a, b) => a.media - b.media); return tempo.length > 1 && l.length && !(l[1] && l[1].media - l[0].media < .05) ? l[0] : null; };
 export const lerdo = tempo => tempo.length > 1 && tempo[0].media >= 1 && tempo[0].media - tempo[1].media >= .05 ? tempo[0] : null;
-// O meu título sai de um número real, na ordem do que mais chama atenção
-export function titulo(q, tempo, eu) {
-  const us = ordem(q.usou).filter(x => x[1] > 0), v = q.usou[eu] || 0; if (us.length < 2) return { k: 'solo', v };
-  if (unico(ordem(q.pagou).filter(x => x[1] > 0)) === eu) return { k: 'banco', v: q.pagou[eu] };
-  const r = rapido(tempo), t = lerdo(tempo); if (r?.id === eu) return { k: 'raio', v: r.media }; if (t?.id === eu) return { k: 'tartaruga', v: t.media };
-  if (unico(us) === eu) return { k: 'curtiu', v };
-  const c = q.cats.find(([c, x]) => x > 0 && c !== 'outros' && q.topo[c]?.quem.length === 1 && q.topo[c].quem[0] === eu); if (c) return { k: c[0], v: q.topo[c[0]].v };
-  if (us.at(-1)[0] === eu && us.at(-2)[1] - v > 1) return { k: 'economia', v };
-  return { k: 'equilibrio', v };
+// Os títulos que cada pessoa merece, do que mais chama atenção para o que menos. Todos saem de um fato do grupo; empate não dá título.
+export function titulos(es, q, tempo, ids) {
+  const T = Object.fromEntries(ids.map(i => [i, []])), da = (id, k, x) => { if (id != null && T[id]) T[id].push({ k, ...x }); }, us = ordem(q.usou).filter(x => x[1] > 0), pg = ordem(q.pagou).filter(x => x[1] > 0), ex = es.filter(e => e.kind === 'exp' && !e.del);
+  if (us.length < 2) { for (const i of ids) da(i, 'solo', { v: q.usou[i] || 0 }); return T; }
+  const conta = f => { const o = {}; for (const e of ex) { const i = f(e); if (i != null) o[i] = (o[i] || 0) + 1; } return Object.entries(o).sort((a, b) => b[1] - a[1]); }, topo = (l, min) => l.length && l[0][1] >= min && !(l[1] && l[1][1] === l[0][1]) ? l[0] : [];
+  { const i = unico(pg); da(i, 'banco', { v: q.pagou[i] }); } { const r = rapido(tempo), t = lerdo(tempo); if (r) da(r.id, 'raio', { v: r.media }); if (t) da(t.id, 'tartaruga', { v: t.media }); } { const i = unico(us); da(i, 'curtiu', { v: q.usou[i] }); }
+  for (const [c, x] of q.cats) if (x > 0 && c !== 'outros' && q.topo[c]?.quem.length === 1 && q.topo[c].v > 0) da(q.topo[c].quem[0], c, { v: q.topo[c].v });
+  if (us.at(-2)[1] - us.at(-1)[1] > 1) da(us.at(-1)[0], 'economia', { v: us.at(-1)[1] });
+  { const [i] = topo(conta(e => new Date(e.at).getHours() < 5 ? e.by : null), 1), e = i && ex.filter(e => e.by === i && new Date(e.at).getHours() < 5).at(-1); if (e) da(i, 'madrugada', { h: `${new Date(e.at).getHours()}h${String(new Date(e.at).getMinutes()).padStart(2, '0')}` }); }
+  { const l = ex.filter(e => !e.back).sort((a, b) => a.total - b.total); if (l.length > 2 && l[0].total <= 1000 && l[1].total > l[0].total) da(l[0].by, 'centavo', { v: l[0].total, desc: l[0].desc }); }
+  { const [i, n] = topo(conta(e => e.by), 3); da(i, 'contador', { n }); }
+  { const b = Object.entries(balances(ids, es.filter(e => temTodos(e, ids)))).map(([i, x]) => [i, x.bal]).sort((a, z) => z[1] - a[1]); if (b.length > 1 && b[0][1] >= 1000 && b[0][1] - b[1][1] > 1) da(b[0][0], 'credor', { v: b[0][1] }); if (b.length > 1 && b.at(-1)[1] <= -1000 && b.at(-2)[1] - b.at(-1)[1] > 1) da(b.at(-1)[0], 'devedor', { v: -b.at(-1)[1] }); }
+  for (const [i] of us) if (!q.pagou[i]) da(i, 'carteira', {});
+  { const t = q.n, n = i => ex.filter(e => !e.back && e.shares[i]).length, l = us.map(([i]) => [i, n(i)]).sort((a, b) => a[1] - b[1]); if (l[0][1] < t / 2 && l[0][1] < l[1][1]) da(l[0][0], 'fantasma', { n: l[0][1], t }); for (const i of ids) if (!(q.usou[i] > 0) && !T[i].length) da(i, 'fantasma', { n: n(i), t }); }
+  { const o = {}; for (const e of es) if (!e.del) for (const c of e.com || []) if (c.flag) o[c.by] = (o[c.by] || 0) + 1; const [i, n] = topo(Object.entries(o).sort((a, b) => b[1] - a[1]), 1); da(i, 'advogado', { n }); }
+  for (const [i, v] of us) if (!T[i].some(x => x.k === 'curtiu' || x.k === 'economia')) da(i, 'equilibrio', { v }); return T; // quem ficou na ponta não é o do meio
 }
+const temTodos = (e, ids) => [e.payer, e.from, e.to, ...Object.keys(e.payers || {}), ...Object.keys(e.shares || {})].every(i => i == null || ids.includes(i));
 export const lugar = (o, eu) => { const l = ordem(o).filter(x => x[1] > 0), v = o[eu] || 0; return v > 0 ? { pos: 1 + l.filter(x => x[1] - v > 1).length, de: l.length } : null; };
