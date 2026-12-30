@@ -15,6 +15,10 @@ App de dividir conta em grupo. Site estático em `public/`, API em `netlify/func
 - Pagamento feito por quem deve só abate a dívida depois que quem recebe confirma.
 - A chave Pix de alguém só vai para quem precisa pagar essa pessoa.
 
+## Dashboard, retrospectiva e boas-vindas
+- `public/numeros.js` faz as contas do dashboard (testes em `test/numeros.test.js`); `public/retro.js` monta a retrospectiva; `public/boas.js` pede o Pix e mostra o tutorial depois do cadastro.
+- Os gráficos e cenas 3D ficam em `src/grafico3d.js`. Depois de mudar, rode `npm run grafico` para gerar `public/grafico3d.js`.
+
 ## Planos
 Preços, limites, Pix e responsável ficam em Administrar o app > Planos. Vem desligado. O servidor confere os limites; grupo criado antes de ligar continua completo. O pagamento é um Pix conferido à mão: o grupo é liberado na hora por 24 h (uma vez) e o administrador confirma ou recusa.
 

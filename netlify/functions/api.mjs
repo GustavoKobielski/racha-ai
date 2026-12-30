@@ -111,7 +111,7 @@ const ops = {
     if (!d.members.some(m => m.id === payer)) bad('Escolha quem pagou.');
     if (o.photo && d.entries.find(e => e.id === o.id)?.photo !== o.photo && usoDe(d).fotos - (d.entries.find(e => e.id === o.id && !e.del)?.photo ? 1 : 0) >= p.fotos) (p.nome === 'gratis' ? semPlano : bad)(`Este grupo já usou as ${p.fotos} fotos do plano.${p.nome === 'gratis' ? VEJA : ''}`);
     // quem já saiu do grupo não pode ganhar dívida nova
-    const antes = d.entries.find(e => e.id === o.id), saiu = [...Object.keys(r.shares), payer].find(i => d.members.find(m => m.id === i)?.gone && !antes?.shares?.[i] && antes?.payer !== i); if (saiu) bad(`${nome(d, saiu)} não está mais no grupo.`);
+    const antes = d.entries.find(e => e.id === o.id), saiu = [...Object.keys(r.shares), payer, ...Object.keys(payers || {})].find(i => d.members.find(m => m.id === i)?.gone && !antes?.shares?.[i] && antes?.payer !== i && !antes?.payers?.[i]); if (saiu) bad(`${nome(d, saiu)} não está mais no grupo.`);
     return upsert(d, me, o, { payers, photo: o.photo ? uid(o.photo) : undefined, back: o.back === true || undefined, obs: String(o.obs || '').trim().slice(0, 200) || undefined, kind: 'exp', desc: texto(o.desc, 'gasto'), cat: CATS.includes(o.cat) ? o.cat : 'outros', date: data(o.date), payer, total, split, shares: r.shares });
   },
   'pay.save'(d, me, o) {

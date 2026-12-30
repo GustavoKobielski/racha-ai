@@ -157,6 +157,11 @@ export function normalizePix(type, key) {
   if (type === 'rand') return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(key) ? key.toLowerCase() : null;
   return null;
 }
+// Que tipo de chave é, pelo jeito que foi escrita. 11 números soltos podem ser CPF e celular ao mesmo tempo.
+export function tiposPix(key) {
+  const k = String(key || '').trim(); if (/^\d{3}\.\d{3}\.\d{3}-?\d{2}$/.test(k)) return normalizePix('cpf', k) ? ['cpf'] : [];
+  if (/^\+|\(/.test(k)) return normalizePix('tel', k) ? ['tel'] : []; if (/[a-z@]/i.test(k)) return ['email', 'rand'].filter(t => normalizePix(t, k)); return ['tel', 'cpf'].filter(t => normalizePix(t, k));
+}
 export function pixCode({ key, name }, cents) {
   const f = (id, v) => id + String(v.length).padStart(2, '0') + v;
   const clean = (s, n) => s.normalize('NFD').replace(/[^\x20-\x7e]/g, '').replace(/[^A-Za-z0-9 ]/g, '').trim().slice(0, n).trim().toUpperCase();
