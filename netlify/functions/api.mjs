@@ -25,7 +25,7 @@ const linkVale = d => { const l = d.inv.link; return l?.t && l.exp > Date.now() 
 const porLink = (d, t) => { const l = linkVale(d); return typeof t === 'string' && t.length === 20 && l?.t === t ? l : null; };
 const idPed = p => K.sha('ped' + p.uid).slice(0, 12);
 const view = (d, me, u, cobra) => { const pago = new Set([me, ...acertos(d.entries).filter(t => t.from === me).map(t => t.to)]); return {
-  id: d.meta.id, name: d.meta.name, admin: d.meta.admin, closed: d.meta.closed || null, tipo: d.meta.tipo || 'role', ini: d.meta.ini, fim: d.meta.fim, plano: verPlano(d, me, cobra), v: d.v, me, user: { name: u.name, email: u.email, role: u.role },
+  id: d.meta.id, name: d.meta.name, admin: d.meta.admin, closed: d.meta.closed || null, sorte: d.meta.sorte || 0, tipo: d.meta.tipo || 'role', ini: d.meta.ini, fim: d.meta.fim, plano: verPlano(d, me, cobra), v: d.v, me, user: { name: u.name, email: u.email, role: u.role },
   members: d.members.map(m => ({ id: m.id, name: m.name, color: m.color, ...(pago.has(m.id) && { pix: m.pix, pixAt: m.pixAt }), gone: m.gone, claimed: !!m.uid, ...(me === d.meta.admin && !m.gone && !m.uid && vale(d.inv[m.id]) && { inv: d.inv[m.id].inv, exp: d.inv[m.id].exp }) })),
   ...(me === d.meta.admin && { link: linkVale(d), pedidos: d.ped.map(p => ({ id: idPed(p), name: p.name, mid: p.mid, conta: p.conta, about: p.about, at: p.at })).sort((a, b) => a.at - b.at) }),
   entries: d.entries.map(({ log, ...e }) => e),
@@ -189,6 +189,8 @@ const ops = {
   // Qualquer pessoa do grupo paga. O grupo é liberado na hora por 24 h, uma vez só, enquanto o Pix é conferido.
   async 'plan.ask'(d, me, o) { const P = await cobrando(); if (!P.on || !P.pix) bad('Os planos não estão ligados.'); if (!['avulso', 'anual', 'evento'].includes(o.k)) bad('Plano inválido.'); if (d.meta.pede) bad('Você já avisou. Falta a gente conferir o Pix.'); return G.change(`${d.meta.id}/meta`, g => g.pede ? null : nota({ ...g, pede: { k: o.k, t: Date.now(), v: P[o.k], by: me, base: g.ate || 0, nivel: g.nivel || null }, ...(!g.prov && { prov: Date.now(), nivel: subir(g, o.k), ate: Math.max(g.ate || 0, Date.now() + DIA) }) }, me, 'avisou que pagou o plano completo')); },
   'group.admin'(d, me, o) { soAdmG(d, me); const m = member(d, o.id); if (!m.uid) bad(`${m.name} ainda não entrou no app.`); return G.change(`${d.meta.id}/meta`, g => { if (g.admin !== me) soAdmG(d, null); return nota({ ...g, admin: m.id }, me, `passou a administração para ${m.name}`); }); },
+  // sorteio dos títulos da retrospectiva: um número só, para todo mundo do grupo ver os mesmos
+  'retro.sorte': d => G.change(`${d.meta.id}/meta`, g => ({ ...g, sorte: ((g.sorte || 0) + 1) % 1e6 })),
   'group.close'(d, me, o) { soAdmG(d, me); return G.change(`${d.meta.id}/meta`, g => nota({ ...g, closed: o.on ? Date.now() : null }, me, o.on ? 'encerrou o grupo' : 'reabriu o grupo')); },
 };
 const COM_SENHA = new Set(['group.admin', 'member.unlink']);

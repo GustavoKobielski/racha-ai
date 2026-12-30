@@ -56,6 +56,10 @@ test('segurança: quem não é do grupo não vê nem mexe em nada', async () => 
   // não dá para se passar por outra conta mexendo no cookie nem no corpo
   const [, tok] = x.ck().split('='); const z = client(); z.ck(`__Host-racha=${ADM.id}.${tok.split('.')[1]}`); assert.equal((await z('adm')).s, 401); ok(await x('me', { name: 'Zeca Silveira', about: 'amigo do grupo', role: 'admin', id: ADM.id })); assert.equal(ok(await x('me')).user.role, 'user');
 });
+test('sorteio da retrospectiva é um só para o grupo', async () => {
+  const { id, cs } = globalThis.G7, v = ok(await cs[1]('g/' + id)), n = v.sorte; assert.equal(ok(await cs[1](`g/${id}/op`, { op: 'retro.sorte' })).sorte, n + 1); assert.equal(ok(await cs[2]('g/' + id)).sorte, n + 1, 'todo mundo recebe'); assert.equal((await client()(`g/${id}/op`, { op: 'retro.sorte' })).s, 401);
+  await Promise.all([1, 2, 3].map(i => cs[i](`g/${id}/op`, { op: 'retro.sorte' }))); const f = ok(await cs[0]('g/' + id)); assert.equal(f.sorte, n + 4); assert.equal(f.name, v.name); assert.equal(f.entries.length, v.entries.length);
+});
 test('segurança: pedido forjado por outro site é recusado', async () => {
   const { id, cs } = globalThis.G7, b = { op: 'group.rename', name: 'Forjado aqui' };
   assert.equal((await adm(`g/${id}/op`, b, { origin: 'https://site-ruim.com' })).s, 403); assert.equal((await adm(`g/${id}/op`, b, { origin: 'null' })).s, 403); assert.equal((await adm(`g/${id}/op`, b, { 'sec-fetch-site': 'cross-site' })).s, 403); assert.equal((await adm(`g/${id}/op`, JSON.stringify(b), { 'content-type': 'text/plain' })).s, 400);
