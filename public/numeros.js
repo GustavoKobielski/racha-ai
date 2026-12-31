@@ -8,16 +8,17 @@ const sinal = e => e.back ? -1 : 1; // devolução conta ao contrário
 // Quanto tempo cada um leva para pagar. Cada dívida nasce na data do gasto e o pagamento quita a mais antiga primeiro.
 // Gasto que vai e volta entre os dois só desconta: não é pagamento, então não entra no tempo.
 // Pagamento avisado conta como pago (quem deve fez a parte dele), menos quando avisaram que não caiu.
-export function demora(entries, hoje) {
+export function demora(entries, hoje, J) {
   const fila = new Map(), r = {}, P = id => r[id] ||= { pago: 0, soma: 0, aberto: 0, somaA: 0, desde: null };
   const lotes = (de, para) => { const k = de + ' ' + para; if (!fila.has(k)) fila.set(k, []); return fila.get(k); };
   const consome = (l, v, fn) => { while (v > 0 && l.length) { const x = l[0], q = Math.min(v, x.v); fn?.(q, x.d); v -= q; if (!(x.v -= q)) l.shift(); } return v; };
   const ordem = entries.filter(e => !e.del && !(e.kind === 'pay' && e.pend && e.flag)).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (a.kind === 'pay') - (b.kind === 'pay') || a.at - b.at);
   for (const e of ordem) {
     if (e.kind === 'pay') {
-      const p = P(e.from), resto = consome(lotes(e.from, e.to), e.total, (q, d) => { p.pago += q; p.soma += q * diasEntre(d, e.date); });
-      if (resto && !e.pend) lotes(e.to, e.from).push({ v: resto, d: e.date }); // pagou a mais: agora é o outro que deve
-    } else for (const d of dividas(e)) { const resto = consome(lotes(d.to, d.from), d.total); if (resto) lotes(d.from, d.to).push({ v: resto, d: e.date }); }
+      const de = J?.[e.from] || e.from, para = J?.[e.to] || e.to; if (de === para) continue;
+      const p = P(de), resto = consome(lotes(de, para), e.total, (q, d) => { p.pago += q; p.soma += q * diasEntre(d, e.date); });
+      if (resto && !e.pend) lotes(para, de).push({ v: resto, d: e.date }); // pagou a mais: agora é o outro que deve
+    } else for (const d of dividas(e, J)) { const resto = consome(lotes(d.to, d.from), d.total); if (resto) lotes(d.from, d.to).push({ v: resto, d: e.date }); }
   }
   for (const [k, l] of fila) for (const x of l) { const p = P(k.split(' ')[0]); p.aberto += x.v; p.somaA += x.v * diasEntre(x.d, hoje); if (!p.desde || x.d < p.desde) p.desde = x.d; }
   // média pesada pelo valor: atrasar R$ 200 pesa mais que atrasar R$ 2. O que ainda está aberto conta até hoje.

@@ -60,7 +60,18 @@ export function mostraCodigo(code) {
 export const copiar = async (t, msg) => { try { await navigator.clipboard.writeText(t); toast(msg); } catch { const a = document.createElement('textarea'); a.value = t; document.body.append(a); a.select(); const ok = document.execCommand('copy'); a.remove(); toast(ok ? msg : 'Não deu para copiar.'); } };
 export const mandar = async (text, url, msg) => { if (navigator.share) try { await navigator.share(url ? { text, url } : { text }); return; } catch (e) { if (e.name === 'AbortError') return; } copiar(url ? text + (/\n$/.test(text) ? '' : ' ') + url : text, msg); };
 export const barra = (t, extra = '') => `<header class="barra"><button class="redondo" data-a="voltar" aria-label="Voltar">${ic('volta', 28)}</button><h1 class="corta">${t}</h1>${extra}</header>`;
-export const bolha = (nome, cor, c = '') => `<span class="av c${+cor || 0} ${c}" aria-hidden="true">${esc([...String(nome).trim()][0]?.toUpperCase() || '?')}</span>`;
+export const cara = f => f ? `<img src="/api/foto/${esc(f)}" alt="" decoding="async">` : '';
+export const bolha = (nome, cor, c = '', foto) => `<span class="av c${+cor || 0} ${c}" aria-hidden="true">${esc([...String(nome).trim()][0]?.toUpperCase() || '?')}${cara(foto)}</span>`;
+app.addEventListener('error', e => { if (e.target.matches?.('.av img')) e.target.remove(); }, true); // foto que não abriu: fica a letra
+// Trazer a galera de outro grupo: escolhe o grupo, desmarca quem não vai
+export async function deOutro(grupos, { menos = [], sim = 'Trazer' } = {}) {
+  if (!grupos.length) { toast('Eu ainda não estou em outro grupo.'); return null; }
+  const e = document.createElement('div'); let d = null; e.className = 'col'; e.innerHTML = `${grupos.length > 1 ? `<select aria-label="Grupo">${grupos.map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select>` : ''}<div class="quem gr" role="group" aria-live="polite"></div>`;
+  const q = e.querySelector('.quem'), abre = async id => { d = null; q.innerHTML = '<p class="mut">Abrindo…</p>'; try { const g = await api('g/' + id), l = g.members.filter(m => !m.gone && m.id !== g.me && !menos.includes(m.name.toLowerCase())); if (e.firstChild.value && e.firstChild.value !== id) return; d = { de: id, nome: g.name, l }; q.innerHTML = l.length ? l.map(m => `<button type="button" data-q="${m.id}" aria-pressed="true">${bolha(m.name, m.color, 'p', m.foto)}${esc(m.name)}</button>`).join('') : '<p class="mut">Todo mundo de lá já está aqui.</p>'; } catch (x) { q.innerHTML = `<p class="neg">${esc(x.message)}</p>`; } };
+  q.onclick = x => { const b = x.target.closest('[data-q]'); if (b) b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); }; if (grupos.length > 1) e.firstChild.onchange = () => abre(e.firstChild.value); abre(grupos[0].id);
+  let r = null; const ok = await janela({ titulo: 'Quem vem?', texto: `${grupos.length > 1 ? '' : `De ${grupos[0].name}. `}Quem já tem conta entra direto, sem convite. Os gastos de lá não vêm.`, sim, extra: e }, async () => { const l = d ? d.l.filter(m => q.querySelector(`[data-q="${m.id}"]`)?.getAttribute('aria-pressed') === 'true') : []; if (!l.length) throw new Error('Escolha pelo menos uma pessoa.'); r = { de: d.de, nome: d.nome, l }; });
+  return ok ? r : null;
+}
 export const campo = (id, rot, attrs, dica = '') => `<label class="campo"><span>${rot}</span>${/type="password"/.test(attrs) ? `<span class="olho"><input id="${id}" ${attrs}><button type="button" data-olho aria-label="Mostrar a senha">Mostrar</button></span>` : `<input id="${id}" ${attrs}>`}${dica ? `<small>${dica}</small>` : ''}</label>`;
 
 // Nomes viram etiquetas: escreve, toca em Pôr (ou vírgula, ou Enter) e já escreve o próximo. Colar uma lista também vale.

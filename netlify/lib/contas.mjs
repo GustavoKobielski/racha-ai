@@ -68,7 +68,7 @@ export const precisaConfirmar = u => { if (!u.sudo) throw new Err(403, 'Confirme
 export const soAdm = u => { if (u?.role !== 'admin') throw new Err(404, 'Endereço não encontrado.'); };
 
 // ---- contas
-export const publico = u => ({ id: u.id, name: u.name, about: u.about, email: u.email, role: u.role, pix: u.pix || null, rec: !!u.rec });
+export const publico = u => ({ id: u.id, name: u.name, about: u.about, email: u.email, role: u.role, pix: u.pix || null, rec: !!u.rec, foto: u.foto || null });
 // Se o registro do administrador sumir mas existir cópia no backup, o "primeiro acesso" continua fechado:
 // senão, numa falha dos dados, o primeiro estranho a abrir o site viraria administrador.
 export async function cfg() { const c = await C.get('cfg'), tem = c?.admin && (await contas().getMetadata('acc/' + c.admin) || (await listar(saved, `contas/acc/${c.admin}/`)).length); return { open: !!c?.open, setup: !tem, c }; }
@@ -148,12 +148,18 @@ export async function salvaPix(ctx, u, b) {
   for (const g of await grupos(u.id)) await G.change(`${g.gid}/m/${g.mid}`, m => m?.uid === u.id ? nota({ ...m, pix, pixAt: Date.now() }, g.mid, pix ? 'trocou a própria chave Pix' : 'removeu a própria chave Pix') : null);
   await evento(ctx, 'pix', pix ? 'trocou a chave Pix' : 'removeu a chave Pix', u);
 }
+// Foto de perfil: aparece nos grupos em que a pessoa está. Trocar ou tirar apaga a antiga de verdade.
+export async function salvaFoto(ctx, u, foto) {
+  const velha = u.foto; await C.change('acc/' + u.id, a => ({ ...a, foto }));
+  for (const g of await grupos(u.id)) await G.change(`${g.gid}/m/${g.mid}`, m => m?.uid === u.id ? { ...m, foto } : null);
+  if (velha && velha !== foto) await apagaFoto('perfil/' + velha);
+}
 export async function apagaConta(ctx, u, por) {
   if (u.role === 'admin') bad('A conta de administrador não pode ser apagada. Passe a administração antes.');
   const gs = await grupos(u.id);
   for (const g of gs) { const m = await G.get(g.gid + '/meta'); if (m?.admin === g.mid) bad(`${u.name} administra o grupo ${m.name}. Passe a administração desse grupo antes.`); }
-  for (const g of gs) { const k = `${g.gid}/m/${g.mid}`; await apagaCopias(k + '/'); await G.change(k, m => m && nota({ ...m, uid: null, pix: null, pixAt: null }, g.mid, 'apagou a conta')); await C.change(`mem/${u.id}/${g.gid}`, x => ({ ...x, left: Date.now() })); }
+  for (const g of gs) { const k = `${g.gid}/m/${g.mid}`; await apagaCopias(k + '/'); await G.change(k, m => m && nota({ ...m, uid: null, pix: null, pixAt: null, foto: null }, g.mid, 'apagou a conta')); await C.change(`mem/${u.id}/${g.gid}`, x => ({ ...x, left: Date.now() })); }
   for (const g of gs) for (const [k, f] of await lerTodos(live, await listar(live, `${g.gid}/f/`))) if (f.by === g.mid && !f.del) { await G.change(k, x => ({ id: x.id, by: x.by, at: x.at, del: Date.now() })); for (const i of [f.id, f.id + '-m']) await apagaFoto(`${g.gid}/${i}`); }
-  await derruba(u.id); await contas().delete(ekey(u.email)); await apagaCopias(`contas/acc/${u.id}/`);
+  if (u.foto) await apagaFoto('perfil/' + u.foto); await derruba(u.id); await contas().delete(ekey(u.email)); await apagaCopias(`contas/acc/${u.id}/`);
   await C.put('acc/' + u.id, { id: u.id, deleted: Date.now() }); await evento(ctx, 'conta', `uma conta foi apagada${por ? ' por ' + por.name : ''}`);
 }

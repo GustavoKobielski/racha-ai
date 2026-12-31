@@ -6,7 +6,7 @@ const loja = name => () => getStore({ name, consistency: 'strong' });
 
 // Um registro por coisa. Duas pessoas lançando ao mesmo tempo escrevem em registros
 // diferentes, então nada se sobrescreve.
-//   racha:        {grupo}/meta, {grupo}/m/{pessoa}, {grupo}/a/{convite ou link}, {grupo}/p/{pedido para entrar}, {grupo}/e/{lançamento}, {grupo}/f/{foto do álbum}, {grupo}/q/{enquete ou lista}
+//   racha:        {grupo}/meta, {grupo}/m/{pessoa}, {grupo}/a/{convite ou link}, {grupo}/p/{pedido para entrar}, {grupo}/e/{lançamento}, {grupo}/f/{foto do álbum}, {grupo}/q/{enquete, lista ou sorteio}, {grupo}/r/{conta que repete}
 //   racha-contas: cfg, acc/{conta}, mail/{hash}, sess/{conta}/{hash}, mem/{conta}/{grupo}, link/{hash}, lim/{hash}, log/{quando}
 export const live = loja('racha');
 export const contas = loja('racha-contas');
@@ -62,13 +62,13 @@ export async function readGroup(gid) {
   const all = [];
   for (let i = 0; i < blobs.length; i += 40) all.push(...await Promise.all(blobs.slice(i, i + 40).map(read)));
   if (cache.size > 5000) cache.clear();
-  const d = { meta: null, members: [], entries: [], inv: {}, ped: [], fotos: [], comb: [] };
+  const d = { meta: null, members: [], entries: [], inv: {}, ped: [], fotos: [], comb: [], recs: [] };
   for (const [key, o] of all) {
     const [, t, id] = key.split('/');
-    if (t === 'meta') d.meta = o; else if (t === 'm') d.members.push(o); else if (t === 'e') d.entries.push(o); else if (t === 'a') d.inv[id] = o; else if (t === 'p') d.ped.push(o); else if (t === 'f') d.fotos.push(o); else if (t === 'q') d.comb.push(o);
+    if (t === 'meta') d.meta = o; else if (t === 'm') d.members.push(o); else if (t === 'e') d.entries.push(o); else if (t === 'a') d.inv[id] = o; else if (t === 'p') d.ped.push(o); else if (t === 'f') d.fotos.push(o); else if (t === 'q') d.comb.push(o); else if (t === 'r') d.recs.push(o);
   }
-  d.members.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1)); d.entries.sort((a, b) => a.at - b.at); d.fotos.sort((a, b) => (a.dt || a.at) - (b.dt || b.at) || (a.id < b.id ? -1 : 1)); d.comb.sort((a, b) => b.at - a.at);
-  d.v = createHash('sha1').update(JSON.stringify([d.meta, d.members, d.entries, d.inv, d.ped, d.fotos, d.comb])).digest('hex').slice(0, 16);
+  d.members.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1)); d.entries.sort((a, b) => a.at - b.at); d.fotos.sort((a, b) => (a.dt || a.at) - (b.dt || b.at) || (a.id < b.id ? -1 : 1)); d.comb.sort((a, b) => b.at - a.at); d.recs.sort((a, b) => a.dia - b.dia || a.at - b.at);
+  d.v = createHash('sha1').update(JSON.stringify([d.meta, d.members, d.entries, d.inv, d.ped, d.fotos, d.comb, ...(d.recs.length ? [d.recs] : [])])).digest('hex').slice(0, 16);
   return d;
 }
 

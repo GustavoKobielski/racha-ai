@@ -79,8 +79,13 @@ export function balances(ids, entries) {
   return m;
 }
 
+// Casal: dois acertam como um só. Os lançamentos não mudam, só a hora de somar quem deve para quem.
+// J leva cada pessoa do casal para quem representa os dois; o que um deve para o outro sai da conta.
+export const juntos = (casais, eu) => { const J = {}; for (const [a, b] of casais || []) J[a] = J[b] = a === eu || b === eu ? eu : a; return J; };
+const une = (l, J) => J ? l.map(d => ({ from: J[d.from] || d.from, to: J[d.to] || d.to, total: d.total })).filter(d => d.from !== d.to) : l;
 // Quem deve para quem em um lançamento: [{from, to, total}]
-export function dividas(e) {
+export const dividas = (e, J) => une(cruas(e), J);
+function cruas(e) {
   if (e.del || e.pend) return []; // pagamento que ninguém confirmou ainda não abate
   if (e.kind === 'pay') return [{ from: e.to, to: e.from, total: e.total }]; // pagar abate a dívida
   const n = { ...paidBy(e) }; for (const [i, v] of Object.entries(e.shares)) n[i] = (n[i] || 0) - v;
@@ -94,12 +99,12 @@ export function dividas(e) {
   return out;
 }
 // Quanto `b` deve para `a` só por este lançamento. Negativo: `a` é quem deve.
-export const entreDois = (e, a, b) => sum(dividas(e).map(d => d.from === b && d.to === a ? d.total : d.from === a && d.to === b ? -d.total : 0));
+export const entreDois = (e, a, b, J) => sum(dividas(e, J).map(d => d.from === b && d.to === a ? d.total : d.from === a && d.to === b ? -d.total : 0));
 // Conta direta: cada um acerta com quem pagou para ele, já descontando o que vai e volta entre os dois.
 // Somando os acertos de uma pessoa dá sempre o saldo dela.
-export function acertos(entries) {
+export function acertos(entries, J) {
   const m = new Map();
-  for (const e of entries) for (const d of dividas(e)) { const k = d.from < d.to, c = k ? d.from + ' ' + d.to : d.to + ' ' + d.from; m.set(c, (m.get(c) || 0) + (k ? d.total : -d.total)); }
+  for (const e of entries) for (const d of dividas(e, J)) { const k = d.from < d.to, c = k ? d.from + ' ' + d.to : d.to + ' ' + d.from; m.set(c, (m.get(c) || 0) + (k ? d.total : -d.total)); }
   return [...m].filter(([, v]) => v).map(([c, v]) => { const [a, b] = c.split(' '); return v > 0 ? { from: a, to: b, total: v } : { from: b, to: a, total: -v }; }).sort((a, b) => b.total - a.total);
 }
 
