@@ -37,4 +37,9 @@ test('conta que repete: entra sozinha uma vez por mês, sem duplicar, e para', a
   // encerrado não lança; ao reabrir, não enche de mês passado
   v = ok(await op(1, { ...base, id: U(), date: hoje(130), rep: true })); const r2 = v.recs[0].id; ok(await op(0, { op: 'group.close', on: true })); await pulo(200); v = ok(await cs[0]('g/' + id)); assert.equal(v.entries.filter(e => e.rec === r2).length, 1); v = ok(await op(0, { op: 'group.close', on: false })); assert.equal(v.entries.filter(e => e.rec === r2).length, 1); await pulo(0);
 });
+test('foto do grupo: só quem administra, troca apaga a antiga, quem é de fora não vê', async () => {
+  const sobe = async (i, f) => { for (const x of [f, f + '-m']) { const r = await env(i, `g/${id}/photo/${x}?capa`, jpg()); if (r.s !== 200) return r.s; } return 200; }, a = U(), b = U();
+  assert.equal(await sobe(1, a), 403); assert.equal(await sobe(0, a), 200); no(await op(1, { op: 'group.foto', id: a }), 403); no(await op(0, { op: 'group.foto', id: U() })); assert.equal(ok(await op(0, { op: 'group.foto', id: a })).foto, a); assert.equal(ok(await cs[1]('me')).groups.find(g => g.id === id).foto, a); assert.equal((await cs[1](`g/${id}/photo/${a}-m`)).s, 200); no(await client()(`g/${id}/photo/${a}`), 401);
+  assert.equal(await sobe(0, b), 200); ok(await op(0, { op: 'group.foto', id: b })); no(await cs[0](`g/${id}/photo/${a}`), 404); assert.equal(ok(await op(0, { op: 'group.foto', id: null })).foto, null); no(await cs[0](`g/${id}/photo/${b}-m`), 404);
+});
 test('link do grupo: criar, pedir, aprovar e recusar', async () => { let v = ok(await op(0, { op: 'link.on', aprova: true })); assert.equal(v.link.aprova, true); v = ok(await op(0, { op: 'link.on', aprova: false })); assert.equal(v.link.aprova, false); ok(await op(0, { op: 'link.off' })); });

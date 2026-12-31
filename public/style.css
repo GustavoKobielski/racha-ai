@@ -290,3 +290,10 @@ dialog.rol{text-align:center;overflow:hidden}.rol h2{text-wrap:balance}.rolj{dis
 form.linha>.btn{flex:none;white-space:nowrap}form.linha>input{min-width:0}
 #tr p{font-weight:500;margin:6px 0 10px}#tr:empty{display:none}#tr .quem{margin-bottom:10px}.sorr.meio{justify-content:center}
 @media(max-width:374px){.reac{gap:4px}.reac button{font-size:19px;gap:2px}.reac b{font-size:13px}}
+/* foto do grupo: a foto fica limpa, o nome vem embaixo dela */
+.mar.comcapa{padding-top:0}.capa{position:relative;margin:0 -18px 14px;height:calc(232px + env(safe-area-inset-top));overflow:hidden}.capa>a{position:absolute;inset:0 0 44px;display:block;background:#0c2470}.capa img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 40%}
+.capa>a::after{content:"";position:absolute;inset:0;background:linear-gradient(#0006,#0000 32%,#0000 86%,var(--mar))}
+.capa .topo{position:absolute;inset:0;margin:0;padding:calc(14px + env(safe-area-inset-top)) 18px 0;align-items:flex-start;pointer-events:none}.capa .topo>a{pointer-events:auto;background:#0009!important}.capa .topo>a:first-child{margin-right:auto}.capa .topo .cresce{position:absolute;left:18px;right:18px;bottom:2px;display:flex;align-items:baseline;gap:10px}.capa .topo h1{font-size:26px;min-width:0}.capa .topo .cresce p{flex:none}
+@media(min-width:601px){.comcapa{overflow:hidden}.capa{height:300px}}
+.cat.fotog{position:relative;overflow:hidden}.fotog img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.pcapa label{position:relative;display:grid;place-items:center;min-height:120px;border-radius:20px;background:var(--soft);overflow:hidden;cursor:pointer}.pcapa img{width:100%;height:188px;object-fit:cover}.pcapa span{display:inline-flex;align-items:center;gap:8px;font-weight:650;padding:11px 16px;border-radius:22px;background:var(--mesa);color:var(--preto)}.pcapa img+span{position:absolute;right:12px;bottom:12px}.pcapa .txt{margin-top:4px}

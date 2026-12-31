@@ -62,7 +62,7 @@ export const mandar = async (text, url, msg) => { if (navigator.share) try { awa
 export const barra = (t, extra = '') => `<header class="barra"><button class="redondo" data-a="voltar" aria-label="Voltar">${ic('volta', 28)}</button><h1 class="corta">${t}</h1>${extra}</header>`;
 export const cara = f => f ? `<img src="/api/foto/${esc(f)}" alt="" decoding="async">` : '';
 export const bolha = (nome, cor, c = '', foto) => `<span class="av c${+cor || 0} ${c}" aria-hidden="true">${esc([...String(nome).trim()][0]?.toUpperCase() || '?')}${cara(foto)}</span>`;
-app.addEventListener('error', e => { if (e.target.matches?.('.av img')) e.target.remove(); }, true); // foto que não abriu: fica a letra
+app.addEventListener('error', e => { if (e.target.matches?.('.av img,.fotog img,.capa img')) e.target.remove(); }, true); // foto que não abriu: fica a letra
 // Trazer a galera de outro grupo: escolhe o grupo, desmarca quem não vai
 export async function deOutro(grupos, { menos = [], sim = 'Trazer' } = {}) {
   if (!grupos.length) { toast('Eu ainda não estou em outro grupo.'); return null; }

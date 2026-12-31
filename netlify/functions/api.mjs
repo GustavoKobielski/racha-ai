@@ -44,7 +44,7 @@ const J = d => juntos(casaisDe(d)), par = (d, id) => { const c = parzinhos(d).fi
 const saldo = (d, id) => { const b = balances(d.members.map(m => m.id), d.entries); return doCasal(d, id).reduce((s, i) => s + (b[i]?.bal || 0), 0); };
 const REACOES = ['ri', 'morri', 'fogo', 'palma', 'brinde', 'raiva'];
 const view = (d, me, u, cobra) => { const eu = doCasal(d, me), pago = new Set([me, ...acertos(d.entries, J(d)).filter(t => eu.includes(t.from)).flatMap(t => doCasal(d, t.to))]); return {
-  id: d.meta.id, name: d.meta.name, admin: d.meta.admin, closed: d.meta.closed || null, sorte: d.meta.sorte || 0, casais: casaisDe(d), teto: d.meta.limite || null, tipo: d.meta.tipo || 'role', ini: d.meta.ini, fim: d.meta.fim, plano: verPlano(d, me, cobra), v: d.v, me, user: { name: u.name, email: u.email, role: u.role },
+  id: d.meta.id, name: d.meta.name, admin: d.meta.admin, closed: d.meta.closed || null, sorte: d.meta.sorte || 0, casais: casaisDe(d), teto: d.meta.limite || null, foto: d.meta.capa || null, tipo: d.meta.tipo || 'role', ini: d.meta.ini, fim: d.meta.fim, plano: verPlano(d, me, cobra), v: d.v, me, user: { name: u.name, email: u.email, role: u.role },
   members: d.members.map(m => ({ id: m.id, name: m.name, color: m.color, ...(pago.has(m.id) && { pix: m.pix, pixAt: m.pixAt }), gone: m.gone, claimed: !!m.uid, ...(m.foto && m.uid && { foto: m.foto }), ...(me === d.meta.admin && !m.gone && !m.uid && vale(d.inv[m.id]) && { inv: d.inv[m.id].inv, exp: d.inv[m.id].exp }) })),
   ...(me === d.meta.admin && { link: linkVale(d), pedidos: d.ped.map(p => ({ id: idPed(p), name: p.name, mid: p.mid, conta: p.conta, about: p.about, at: p.at })).sort((a, b) => a.at - b.at) }),
   entries: d.entries.map(({ log, ...e }) => e),
@@ -155,6 +155,12 @@ const ops = {
   // casal: qualquer um dos dois junta ou separa, ou quem administra
   'casal.on'(d, me, o) { const a = member(d, o.a).id, b = member(d, o.b).id; if (a === b) bad('Escolha duas pessoas diferentes.'); if (![a, b, d.meta.admin].includes(me)) throw new Err(403, 'Só um dos dois, ou quem administra, pode juntar.'); return G.change(`${d.meta.id}/meta`, g => { const l = g.casais || []; if (l.some(c => c.includes(a) && c.includes(b))) return null; const t = l.flat().find(i => i === a || i === b); if (t) bad(`${nome(d, t)} já acerta junto com outra pessoa.`); return nota({ ...g, casais: [...l, [a, b]] }, me, `juntou ${nome(d, a)} e ${nome(d, b)} para acertar como casal`); }); },
   'casal.off'(d, me, o) { return G.change(`${d.meta.id}/meta`, g => { const c = (g.casais || []).find(x => x.includes(o.a)); if (!c) return null; if (![...c, g.admin].includes(me)) throw new Err(403, 'Só um dos dois, ou quem administra, pode separar.'); return nota({ ...g, casais: g.casais.filter(x => x !== c) }, me, `separou a conta de ${nome(d, c[0])} e ${nome(d, c[1])}`); }); },
+  // foto do grupo: a imagem já subiu (grande e miniatura). Trocar ou tirar apaga a antiga de verdade.
+  async 'group.foto'(d, me, o) {
+    soAdmG(d, me); const id = o.id == null ? null : uid(o.id), velha = d.meta.capa; if (id === (velha || null)) return; if (id && (id.length > 38 || d.fotos.some(f => f.id === id) || d.entries.some(e => e.photo === id))) bad('Foto inválida.');
+    if (id) for (const x of [id, id + '-m']) if (!await photos().getMetadata(`${d.meta.id}/${x}`)) bad('A foto não chegou ao servidor. Tente de novo.');
+    await G.change(`${d.meta.id}/meta`, g => nota({ ...g, capa: id }, me, id ? 'trocou a foto do grupo' : 'tirou a foto do grupo')); if (velha) for (const x of [velha, velha + '-m']) await apagaFoto(`${d.meta.id}/${x}`);
+  },
   'group.teto'(d, me, o) { soAdmG(d, me); const v = o.v == null ? null : cents(o.v); return G.change(`${d.meta.id}/meta`, g => (g.limite || null) === v ? null : nota({ ...g, limite: v }, me, v ? `pôs um teto de ${brl(v)} no grupo` : 'tirou o teto do grupo')); },
   // traz gente de outro grupo em que os dois já estão. Quem tem conta entra direto, sem convite.
   async 'member.traz'(d, me, o, p, u) {
@@ -313,7 +319,7 @@ async function entraNoGrupo(ctx, u, gid, inv) {
 }
 // pagamento para confirmar, voto que falta e pedido para entrar
 const esperam = (d, me) => d.entries.filter(e => e.kind === 'pay' && e.pend && !e.del && doCasal(d, e.to).includes(me)).length + d.comb.filter(q => q.tipo === 'enquete' && !q.del && !q.fim && !q.votos?.[me]).length + (d.meta.admin === me ? d.ped.length : 0);
-const meusGrupos = async u => (await Promise.all((await K.grupos(u.id)).map(async g => { const d = await abreGrupo(g.gid); return d && { id: g.gid, name: d.meta.name, closed: !!d.meta.closed, people: ativos(d).length, bal: saldo(d, g.mid), fazer: esperam(d, g.mid) }; }))).filter(Boolean).sort((a, b) => a.closed - b.closed || a.name.localeCompare(b.name));
+const meusGrupos = async u => (await Promise.all((await K.grupos(u.id)).map(async g => { const d = await abreGrupo(g.gid); return d && { id: g.gid, name: d.meta.name, foto: d.meta.capa || null, closed: !!d.meta.closed, people: ativos(d).length, bal: saldo(d, g.mid), fazer: esperam(d, g.mid) }; }))).filter(Boolean).sort((a, b) => a.closed - b.closed || a.name.localeCompare(b.name));
 const euTudo = async u => ({ user: K.publico(u), groups: await meusGrupos(u), ...publicoP(await cobrando()) });
 
 // ---------- administração do app: conta, acesso e números. Não mostra gasto de grupo nenhum.
@@ -470,7 +476,7 @@ async function handle(req, ctx) {
   if (p[2] === 'photo') {
     const key = `${gid}/${uid(p[3])}`;
     if (!post) { const x = await leFoto(key); if (!x) naoAchei(); return new Response(x, { headers: FOTO }); }
-    if (url.searchParams.has('album')) { if (d.fotos.filter(f => !f.del).length >= ALBUM) bad(`O álbum vai até ${ALBUM} fotos. Apague alguma para colocar outra.`); } else { const lim = plano(d.meta, await cobrando()); if (usoDe(d).fotos >= lim.fotos) (lim.nome === 'gratis' ? semPlano : bad)(`Este grupo já usou as ${lim.fotos} fotos do plano.${lim.nome === 'gratis' ? VEJA : ''}`); }
+    if (url.searchParams.has('capa')) soAdmG(d, me); else if (url.searchParams.has('album')) { if (d.fotos.filter(f => !f.del).length >= ALBUM) bad(`O álbum vai até ${ALBUM} fotos. Apague alguma para colocar outra.`); } else { const lim = plano(d.meta, await cobrando()); if (usoDe(d).fotos >= lim.fotos) (lim.nome === 'gratis' ? semPlano : bad)(`Este grupo já usou as ${lim.fotos} fotos do plano.${lim.nome === 'gratis' ? VEJA : ''}`); }
     await K.limite('foto-' + u.id, 400, DIA, 'Você já mandou muitas fotos hoje.');
     await guardaFoto(key, await lerJpeg(req, 2_000_000)); return json({ ok: true });
   }

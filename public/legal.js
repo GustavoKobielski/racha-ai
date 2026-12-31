@@ -3,7 +3,7 @@ export const RESPONSAVEL = { nome: '', email: '' }; // vem da tela Planos, em Ad
 const quem = () => RESPONSAVEL.nome ? `${RESPONSAVEL.nome} (${RESPONSAVEL.email})` : 'contato ainda não preenchido';
 export const LEGAL = {
   privacidade: ['Privacidade', () => [
-    ['O que guardamos', 'Nome, e-mail, a descrição que você escreve, a chave Pix se você cadastrar, a sua foto de perfil se você colocar, os gastos, comentários, reações, votos e fotos que você coloca (a foto sobe sem o local onde foi feita, e só quem é do grupo vê), e os aparelhos em que você entrou.'],
+    ['O que guardamos', 'Nome, e-mail, a descrição que você escreve, a chave Pix se você cadastrar, a sua foto de perfil e a foto do grupo se você colocar, os gastos, comentários, reações, votos e fotos que você coloca (a foto sobe sem o local onde foi feita, e só quem é do grupo vê), e os aparelhos em que você entrou.'],
     ['Para que serve', 'Para o app funcionar: dividir a conta, mostrar quem paga quem e proteger a sua conta. Não vendemos dados nem mostramos anúncio.'],
     ['Quem vê', 'Os gastos do grupo são vistos por quem está no grupo. A sua chave Pix só aparece para quem precisa pagar você. Quem administra o app vê nome, e-mail, descrição e números de uso, e pode ajudar você a recuperar a conta.'],
     ['Convite', 'O link de convite mostra a conta daquela pessoa sem precisar de cadastro. Mande só para ela.'],
