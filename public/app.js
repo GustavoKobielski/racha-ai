@@ -365,7 +365,6 @@ const V = {
       ativos().length === 1 && ['#galera', 'Chame a galera', 'Mande um link só no grupo do Whats', 'galera'],
       !M(S.me).pix && ['!meupix', 'Cadastre o seu Pix', 'Quem me deve paga em um toque', 'eu'],
       ...enqAberta().slice(0, 2).map(q => ['#combinados-enquete', `Vote: ${esc(q.titulo)}`, `${Object.keys(q.votos).length} de ${ativos().length} já votaram`, 'enquete']),
-      admin() && !S.foto && !S.closed && ativos().length > 1 && !store.get('racha_capa_' + gid, null) && ['!sugerecapa', 'Coloque uma foto do grupo', 'Aparece aqui em cima para todo mundo', 'camera'],
       ...comb().filter(q => q.tipo === 'sorteio' && q.res.includes(S.me) && Date.now() - q.t < 2 * 864e5).slice(0, 2).map(q => ['#combinados-sorteio', `Caiu para mim: ${esc(q.titulo)}`, `Sorteado ${quando(q.t)}`, 'sorteio']),
       admin() && !S.closed && S.fim && S.fim < today() && ['!encerra', 'A viagem acabou? Feche com o filme', 'Trava os gastos e junta fotos e números', 'filme'],
       admin() && semConta.length && ['#galera', `Chame ${semConta.length > 2 ? `as ${semConta.length} pessoas que faltam` : lista(semConta.map(m => esc(m.name)))}`, 'Quem não entrou não vê o que deve', 'manda'],
@@ -691,7 +690,7 @@ async function op(o, msg) { try { const d = await api(`g/${gid}/op`, o), j = jun
 const urlLink = () => `${location.origin}/g/${gid}#entrar-${S.link.t}`;
 const junta = l => { if (!nomes.poe('nomem', l.join('\n'))) toast('Todos já estão aqui.'); };
 const A = {
-  sugerecapa: () => { store.set('racha_capa_' + gid, 1); ir('grupo'); }, semcapa: async () => { if (await confirma('Tirar a foto do grupo?', 'Some da tela de todo mundo.', 'Tirar', true) && await op({ op: 'group.foto', id: null }, 'Foto tirada.') && rota()[0] === 'capa') ir('inicio', true); },
+  semcapa: async () => { if (await confirma('Tirar a foto do grupo?', 'Some da tela de todo mundo.', 'Tirar', true) && await op({ op: 'group.foto', id: null }, 'Foto tirada.') && rota()[0] === 'capa') ir('inicio', true); },
   viracapa: async d => { if (!await confirma('Usar como foto do grupo?', 'Aparece no início para todo mundo.', 'Usar')) return; try { await poeCapa(await (await fetch(fotoU(d.id), { credentials: 'same-origin' })).blob()); } catch { toast('Não deu para abrir a foto. Tente de novo.'); } },
   reage: async d => { const e = S.entries.find(x => x.id === d.id); if (!e) return; const k = e.r?.[S.me] === d.k ? null : d.k, antes = e.r; e.r = { ...e.r }; if (k) e.r[S.me] = k; else delete e.r[S.me]; const pinta = () => { const x = $('#reac'), y = S.entries.find(z => z.id === d.id); if (x && y && rota()[1] === d.id) x.outerHTML = barraR(y); }; pinta(); if (k) navigator.vibrate?.(12); try { setState(await api(`g/${gid}/op`, { op: 'entry.react', id: d.id, k })); } catch (x) { e.r = antes; toast(x.message); } pinta(); },
   nodia: d => { F.date = d.k; F.ab = F.ab.filter(k => k !== 'data'); redesenha(); },
