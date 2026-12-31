@@ -102,7 +102,8 @@ const confirmaPay = (d, me, id, rev, mesmo, outro) => { const alvo = d.entries.f
 }).then(() => dup ? { junto: true } : undefined); };
 const ALBUM = 300, frase = (v, max, oque) => { const t = arruma(v); if (!t) bad(`Escreva ${oque}.`); if ([...t].length > max) bad(`Ficou longo demais (até ${max} letras).`); return t; };
 const semRep = l => { const r = []; for (const x of l.slice(0, 120)) { const t = arruma(x); if (!t) continue; if ([...t].length > 60) bad('Cada opção vai até 60 letras.'); if (!r.some(y => same(y, t))) r.push(t); } return r; };
-const dono = (d, me, q, oque) => { if (q.by !== me && d.meta.admin !== me) throw new Err(403, `Só ${nome(d, q.by)}, que criou, ou quem administra pode ${oque}.`); };
+// só quem criou mexe; se essa pessoa não tem mais conta no grupo, quem administra assume. A opção também é de quem colocou.
+const dono = (d, me, q, oque) => { if (!podeEditar(d, me, q)) throw new Err(403, `Só ${nome(d, q.by)}, que criou, pode ${oque}.`); }, donoOp = (d, me, q, x) => { if (!podeEditar(d, me, q) && !podeEditar(d, me, x)) throw new Err(403, `“${x.t}” é de ${nome(d, x.by)}. Só ${nome(d, x.by)} ou ${nome(d, q.by)}, que criou a ${q.tipo}, pode mudar ou tirar.`); };
 const comb = (d, o, fn) => G.change(`${d.meta.id}/q/${uid(o.id)}`, q => { if (!q || q.del) bad('Isso não existe mais.'); return fn(q); });
 const ops = {
   'expense.save'(d, me, o, p) {
@@ -216,7 +217,16 @@ const ops = {
   'enq.voto': (d, me, o) => comb(d, o, q => { if (q.tipo !== 'enquete') bad('Isso não é uma enquete.'); if (q.fim) bad('Essa enquete já acabou.'); const v = [...new Set(Array.isArray(o.v) ? o.v : [])].filter(x => q.ops.some(y => y.id === x)); if (v.length > 1 && !q.multi) bad('Aqui só dá para escolher uma.'); const votos = { ...q.votos }; if (v.length) votos[me] = v; else delete votos[me]; return { ...q, votos }; }),
   'enq.fim': (d, me, o) => comb(d, o, q => { if (q.tipo !== 'enquete') bad('Isso não é uma enquete.'); dono(d, me, q, 'encerrar'); return !!q.fim === (o.on === true) ? null : nota({ ...q, fim: o.on === true ? Date.now() : undefined }, me, `${o.on === true ? 'encerrou' : 'reabriu'} a enquete ${q.titulo}`); }),
   // lista: qualquer um pega, risca ou tira
-  'lis.item': (d, me, o) => comb(d, o, q => { const i = q.ops.findIndex(x => x.id === o.i); if (q.tipo !== 'lista' || i < 0) bad('Esse item não está mais na lista.'); const x = { ...q.ops[i] }; if (o.tira === true) return { ...q, ops: q.ops.filter((_, k) => k !== i) }; if (typeof o.pego === 'boolean') { if (o.pego && x.q && x.q !== me) bad(`${nome(d, x.q)} já pegou esse.`); if (o.pego) x.q = me; else delete x.q; } if (typeof o.ok === 'boolean') { if (o.ok) x.ok = me; else delete x.ok; } return { ...q, ops: q.ops.map((y, k) => k === i ? x : y) }; }),
+  'lis.item': (d, me, o) => comb(d, o, q => { const i = q.ops.findIndex(x => x.id === o.i); if (q.tipo !== 'lista' || i < 0) bad('Esse item não está mais na lista.'); const x = { ...q.ops[i] }; if (o.tira === true) donoOp(d, me, q, x); if (o.tira === true) return { ...q, ops: q.ops.filter((_, k) => k !== i) }; if (typeof o.pego === 'boolean') { if (o.pego && x.q && x.q !== me) bad(`${nome(d, x.q)} já pegou esse.`); if (o.pego) x.q = me; else delete x.q; } if (typeof o.ok === 'boolean') { if (o.ok) x.ok = me; else delete x.ok; } return { ...q, ops: q.ops.map((y, k) => k === i ? x : y) }; }),
+  // edita de uma vez: título, opções que mudaram e opções que saíram
+  'comb.edita': (d, me, o) => comb(d, o, q => {
+    const n = structuredClone(q), mud = Array.isArray(o.ops) ? o.ops.slice(0, 100) : [], tira = Array.isArray(o.tira) ? o.tira.slice(0, 100) : []; if (q.fim) bad('Essa enquete já acabou. Reabra para editar.');
+    if (o.titulo !== undefined && arruma(o.titulo) !== q.titulo) { dono(d, me, q, 'mudar o título'); n.titulo = frase(o.titulo, 80, 'o título'); }
+    for (const i of tira) { const x = q.ops.find(y => y.id === i); if (!x) continue; donoOp(d, me, q, x); n.ops = n.ops.filter(y => y.id !== i); for (const m of Object.keys(n.votos || {})) { n.votos[m] = n.votos[m].filter(y => y !== i); if (!n.votos[m].length) delete n.votos[m]; } }
+    for (const { id: i, t } of mud) { const x = n.ops.find(y => y.id === i), v = arruma(t); if (!x || v === x.t) continue; donoOp(d, me, q, x); if (!v) bad('A opção ficou vazia. Para tirar, use o X.'); if ([...v].length > 60) bad('Cada opção vai até 60 letras.'); if (Object.entries(q.votos || {}).some(([m, l]) => m !== me && l.includes(i))) bad(`Já votaram em “${x.t}”. Tire essa opção e ponha outra, para o voto de ninguém mudar sozinho.`); x.t = v; }
+    if (n.ops.some((a, k) => n.ops.findIndex(b => same(a.t, b.t)) !== k)) bad('Tem duas opções iguais.'); if (q.tipo === 'enquete' && n.ops.length < 2) bad('A enquete precisa de pelo menos duas opções.');
+    return JSON.stringify(n) === JSON.stringify(q) ? null : nota(n, me, `editou a ${q.tipo} ${n.titulo}`);
+  }),
   'comb.del': (d, me, o) => comb(d, o, q => { dono(d, me, q, 'apagar'); return nota({ ...q, del: Date.now(), delBy: me }, me, `apagou a ${q.tipo} ${q.titulo}`); }),
   // sorteio dos títulos da retrospectiva: um número só, para todo mundo do grupo ver os mesmos
   'retro.sorte': d => G.change(`${d.meta.id}/meta`, g => ({ ...g, sorte: ((g.sorte || 0) + 1) % 1e6 })),
