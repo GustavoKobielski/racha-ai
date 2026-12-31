@@ -271,3 +271,8 @@ form>.linha>.btn{flex:none;white-space:nowrap}.cartaof .linha .btn{background:va
 .chamaret.tirinha{display:flex;align-items:center;gap:12px;padding:12px 12px 12px 18px;border-radius:20px}.chamaret.tirinha b{font-size:19px;font-weight:750}.chamaret.tirinha small{display:block;font-size:15px}.chamaret.tirinha .btn{flex:none;padding-inline:20px}
 form[data-f=addm]:has(.etq ul[hidden]):has(.etq input:placeholder-shown)>.btn.az{display:none}form[data-f=addm]>.btn{margin-top:4px}
 .atal .bt{width:58px;height:58px;border-radius:20px}@media(max-width:374px){.atal a,.atal button{font-size:13.5px}.atal .bt{width:50px;height:50px;border-radius:17px}}
+/* dashboard em abas no celular, senha visível, atalhos do gasto */
+.abasd{background:var(--soft)}@media(max-width:859px){.dash .dv{display:none}.dash.v-p .dv-p,.dash.v-c .dv-c,.dash.v-t .dv-t,.dash.v-d .dv-d{display:grid}}@media(min-width:860px){.abasd{display:none}}
+.olho{position:relative;display:block}.olho input{padding-right:96px!important}.olho button{position:absolute;right:4px;top:3px;bottom:3px;padding:0 12px;font-weight:650;font-size:15px;border-radius:11px}.porta .olho button{color:#1a1a1a}
+.chips.jafoi{margin-top:-14px}.chips.jafoi button{padding:6px 14px 6px 10px}
+.tpx{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-weight:600;margin-top:-10px}.tpx:empty{display:none}.tpx button{min-height:44px;padding:0 18px;border-radius:22px;background:var(--bg);font-weight:650}.tpx [aria-pressed=true]{background:var(--ink);color:var(--bg)}.certo{display:inline-flex;align-items:center;gap:6px;color:light-dark(#0a6b35,#5fd693)}.dob.gr input,.dob.gr select{background:var(--bg)}
