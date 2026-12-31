@@ -6,7 +6,7 @@ const loja = name => () => getStore({ name, consistency: 'strong' });
 
 // Um registro por coisa. Duas pessoas lançando ao mesmo tempo escrevem em registros
 // diferentes, então nada se sobrescreve.
-//   racha:        {grupo}/meta, {grupo}/m/{pessoa}, {grupo}/a/{convite ou link}, {grupo}/p/{pedido para entrar}, {grupo}/e/{lançamento}
+//   racha:        {grupo}/meta, {grupo}/m/{pessoa}, {grupo}/a/{convite ou link}, {grupo}/p/{pedido para entrar}, {grupo}/e/{lançamento}, {grupo}/f/{foto do álbum}, {grupo}/q/{enquete ou lista}
 //   racha-contas: cfg, acc/{conta}, mail/{hash}, sess/{conta}/{hash}, mem/{conta}/{grupo}, link/{hash}, lim/{hash}, log/{quando}
 export const live = loja('racha');
 export const contas = loja('racha-contas');
@@ -62,13 +62,13 @@ export async function readGroup(gid) {
   const all = [];
   for (let i = 0; i < blobs.length; i += 40) all.push(...await Promise.all(blobs.slice(i, i + 40).map(read)));
   if (cache.size > 5000) cache.clear();
-  const d = { meta: null, members: [], entries: [], inv: {}, ped: [] };
+  const d = { meta: null, members: [], entries: [], inv: {}, ped: [], fotos: [], comb: [] };
   for (const [key, o] of all) {
     const [, t, id] = key.split('/');
-    if (t === 'meta') d.meta = o; else if (t === 'm') d.members.push(o); else if (t === 'e') d.entries.push(o); else if (t === 'a') d.inv[id] = o; else if (t === 'p') d.ped.push(o);
+    if (t === 'meta') d.meta = o; else if (t === 'm') d.members.push(o); else if (t === 'e') d.entries.push(o); else if (t === 'a') d.inv[id] = o; else if (t === 'p') d.ped.push(o); else if (t === 'f') d.fotos.push(o); else if (t === 'q') d.comb.push(o);
   }
-  d.members.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1)); d.entries.sort((a, b) => a.at - b.at);
-  d.v = createHash('sha1').update(JSON.stringify([d.meta, d.members, d.entries, d.inv, d.ped])).digest('hex').slice(0, 16);
+  d.members.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1)); d.entries.sort((a, b) => a.at - b.at); d.fotos.sort((a, b) => (a.dt || a.at) - (b.dt || b.at) || (a.id < b.id ? -1 : 1)); d.comb.sort((a, b) => b.at - a.at);
+  d.v = createHash('sha1').update(JSON.stringify([d.meta, d.members, d.entries, d.inv, d.ped, d.fotos, d.comb])).digest('hex').slice(0, 16);
   return d;
 }
 
@@ -85,4 +85,6 @@ export async function repair(gid) {
 // Foto com segunda cópia. Se a principal sumir, a leitura repõe sozinha.
 export async function guardaFoto(key, b) { await photos().set(key, b, { onlyIfNew: true }); await tenta(() => saved().set('comprovantes/' + key, b, { onlyIfNew: true }), 'cópia da foto falhou ' + key); }
 export async function leFoto(key) { let b = await photos().get(key, { type: 'arrayBuffer' }); if (!b && (b = await saved().get('comprovantes/' + key, { type: 'arrayBuffer' }))) await photos().set(key, b, { onlyIfNew: true }); return b; }
+// Foto do álbum apagada some de verdade, com a cópia junto
+export async function apagaFoto(key) { await photos().delete(key); await tenta(() => saved().delete('comprovantes/' + key), 'apagar cópia da foto'); }
 export async function apagaCopias(prefix) { for (const k of await listar(saved, prefix)) await tenta(() => saved().delete(k), 'apagar cópia'); }

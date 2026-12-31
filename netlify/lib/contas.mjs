@@ -1,6 +1,6 @@
 import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { Err, C, G, contas, saved, listar, lerTodos, apagaCopias } from './store.mjs';
+import { Err, C, G, live, contas, saved, listar, lerTodos, apagaCopias, apagaFoto } from './store.mjs';
 import { problema, problemaEmail, problemaSenha, arruma, REGRA } from '../../public/texto.js';
 import { normalizePix } from '../../public/calc.js';
 
@@ -153,6 +153,7 @@ export async function apagaConta(ctx, u, por) {
   const gs = await grupos(u.id);
   for (const g of gs) { const m = await G.get(g.gid + '/meta'); if (m?.admin === g.mid) bad(`${u.name} administra o grupo ${m.name}. Passe a administração desse grupo antes.`); }
   for (const g of gs) { const k = `${g.gid}/m/${g.mid}`; await apagaCopias(k + '/'); await G.change(k, m => m && nota({ ...m, uid: null, pix: null, pixAt: null }, g.mid, 'apagou a conta')); await C.change(`mem/${u.id}/${g.gid}`, x => ({ ...x, left: Date.now() })); }
+  for (const g of gs) for (const [k, f] of await lerTodos(live, await listar(live, `${g.gid}/f/`))) if (f.by === g.mid && !f.del) { await G.change(k, x => ({ id: x.id, by: x.by, at: x.at, del: Date.now() })); for (const i of [f.id, f.id + '-m']) await apagaFoto(`${g.gid}/${i}`); }
   await derruba(u.id); await contas().delete(ekey(u.email)); await apagaCopias(`contas/acc/${u.id}/`);
   await C.put('acc/' + u.id, { id: u.id, deleted: Date.now() }); await evento(ctx, 'conta', `uma conta foi apagada${por ? ' por ' + por.name : ''}`);
 }

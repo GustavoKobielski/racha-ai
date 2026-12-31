@@ -1,5 +1,5 @@
-import { Err, live, contas, photos, guardaFoto, leFoto, G, C, listar, lerTodos, readGroup, repair } from '../lib/store.mjs';
-import * as K from '../lib/contas.mjs';
+import { Err, live, contas, photos, guardaFoto, leFoto, apagaFoto, G, C, listar, lerTodos, readGroup, repair } from '../lib/store.mjs';
+import * as K from '../lib/contas.mjs'; import { arruma } from '../../public/texto.js';
 import { computeShares, checkPayers, paidBy, balances, acertos, entreDois, normalizePix, brl } from '../../public/calc.js';
 
 const { bad, rid, texto } = K, semPlano = m => { throw new Err(400, m, 'plano'); }, DIA = 864e5, MIN = 6e4, CORES = 12;
@@ -29,7 +29,8 @@ const view = (d, me, u, cobra) => { const pago = new Set([me, ...acertos(d.entri
   members: d.members.map(m => ({ id: m.id, name: m.name, color: m.color, ...(pago.has(m.id) && { pix: m.pix, pixAt: m.pixAt }), gone: m.gone, claimed: !!m.uid, ...(me === d.meta.admin && !m.gone && !m.uid && vale(d.inv[m.id]) && { inv: d.inv[m.id].inv, exp: d.inv[m.id].exp }) })),
   ...(me === d.meta.admin && { link: linkVale(d), pedidos: d.ped.map(p => ({ id: idPed(p), name: p.name, mid: p.mid, conta: p.conta, about: p.about, at: p.at })).sort((a, b) => a.at - b.at) }),
   entries: d.entries.map(({ log, ...e }) => e),
-  log: [d.meta, ...d.members, ...d.entries].flatMap(o => (o.log || []).map(l => ({ ...l, e: o.kind ? o.id : undefined }))).sort((a, b) => b.t - a.t).slice(0, 400),
+  fotos: d.fotos.filter(f => !f.del).map(({ log, l, ...f }) => ({ ...f, l: Object.keys(l || {}) })), comb: d.comb.filter(q => !q.del).map(({ log, ...q }) => q),
+  log: [d.meta, ...d.members, ...d.entries, ...d.comb].flatMap(o => (o.log || []).map(l => ({ ...l, e: o.kind ? o.id : undefined }))).sort((a, b) => b.t - a.t).slice(0, 400),
 }; };
 // O que a pessoa convidada vê antes de criar conta: só a conta dela, sem o resto do grupo
 const resumo = (d, id) => acertos(d.entries).filter(t => t.from === id || t.to === id).map(t => { const o = t.from === id ? t.to : t.from, m = d.members.find(x => x.id === o); return { name: m.name, color: m.color, deve: t.from === id, total: t.total, ...(t.from === id && m.pix && { pix: m.pix }), itens: d.entries.map(e => ({ desc: e.kind === 'pay' ? 'Acerto' : e.desc, date: e.date, v: entreDois(e, o, id) })).filter(x => x.v) }; });
@@ -99,6 +100,10 @@ const confirmaPay = (d, me, id, rev, mesmo, outro) => { const alvo = d.entries.f
   delete e.flag; e.rev++; if (dup) { Object.assign(e, { del: Date.now(), delBy: me }); return nota(e, me, `juntou com o pagamento igual que já estava registrado (${brl(e.total)} de ${nome(d, e.from)})`); }
   delete e.pend; return nota(e, me, `confirmou que recebeu ${brl(e.total)} de ${nome(d, e.from)}`);
 }).then(() => dup ? { junto: true } : undefined); };
+const ALBUM = 300, frase = (v, max, oque) => { const t = arruma(v); if (!t) bad(`Escreva ${oque}.`); if ([...t].length > max) bad(`Ficou longo demais (até ${max} letras).`); return t; };
+const semRep = l => { const r = []; for (const x of l.slice(0, 120)) { const t = arruma(x); if (!t) continue; if ([...t].length > 60) bad('Cada opção vai até 60 letras.'); if (!r.some(y => same(y, t))) r.push(t); } return r; };
+const dono = (d, me, q, oque) => { if (q.by !== me && d.meta.admin !== me) throw new Err(403, `Só ${nome(d, q.by)}, que criou, ou quem administra pode ${oque}.`); };
+const comb = (d, o, fn) => G.change(`${d.meta.id}/q/${uid(o.id)}`, q => { if (!q || q.del) bad('Isso não existe mais.'); return fn(q); });
 const ops = {
   'expense.save'(d, me, o, p) {
     aberto(d); if (o.baseRev == null && usoDe(d).gastos >= p.gastos && !d.entries.some(e => e.id === o.id)) semPlano(`Acabaram os ${p.gastos} gastos do plano grátis.${VEJA}`);
@@ -189,6 +194,30 @@ const ops = {
   // Qualquer pessoa do grupo paga. O grupo é liberado na hora por 24 h, uma vez só, enquanto o Pix é conferido.
   async 'plan.ask'(d, me, o) { const P = await cobrando(); if (!P.on || !P.pix) bad('Os planos não estão ligados.'); if (!['avulso', 'anual', 'evento'].includes(o.k)) bad('Plano inválido.'); if (d.meta.pede) bad('Você já avisou. Falta a gente conferir o Pix.'); return G.change(`${d.meta.id}/meta`, g => g.pede ? null : nota({ ...g, pede: { k: o.k, t: Date.now(), v: P[o.k], by: me, base: g.ate || 0, nivel: g.nivel || null }, ...(!g.prov && { prov: Date.now(), nivel: subir(g, o.k), ate: Math.max(g.ate || 0, Date.now() + DIA) }) }, me, 'avisou que pagou o plano completo')); },
   'group.admin'(d, me, o) { soAdmG(d, me); const m = member(d, o.id); if (!m.uid) bad(`${m.name} ainda não entrou no app.`); return G.change(`${d.meta.id}/meta`, g => { if (g.admin !== me) soAdmG(d, null); return nota({ ...g, admin: m.id }, me, `passou a administração para ${m.name}`); }); },
+  // ---- álbum do rolê: a imagem já subiu (inteira e miniatura), aqui entra só o registro
+  async 'foto.add'(d, me, o) {
+    const id = uid(o.id), k = `${d.meta.id}/f/${id}`, n = v => { if (!Number.isInteger(v) || v < 1 || v > 6000) bad('Foto inválida.'); return v; }, dt = Number.isInteger(o.dt) && o.dt > 9e11 && o.dt < Date.now() + DIA ? o.dt : Date.now();
+    if (d.fotos.some(f => f.id === id)) return; if (d.fotos.filter(f => !f.del).length >= ALBUM) bad(`O álbum vai até ${ALBUM} fotos. Apague alguma para colocar outra.`);
+    for (const x of [id, id + '-m']) if (!await photos().getMetadata(`${d.meta.id}/${uid(x)}`)) bad('A foto não chegou ao servidor. Tente de novo.');
+    await G.put(k, { id, by: me, at: Date.now(), dt, w: n(o.w), h: n(o.h), l: {} }, { onlyIfNew: true });
+  },
+  'foto.like': (d, me, o) => G.change(`${d.meta.id}/f/${uid(o.id)}`, f => { if (!f || f.del) bad('Essa foto não está mais no álbum.'); if (!!f.l?.[me] === (o.on === true)) return null; const l = { ...f.l }; if (o.on === true) l[me] = Date.now(); else delete l[me]; return { ...f, l }; }),
+  async 'foto.del'(d, me, o) {
+    const id = uid(o.id), f = d.fotos.find(x => x.id === id && !x.del); if (!f) return; if (f.by !== me && d.meta.admin !== me) throw new Err(403, `Só ${nome(d, f.by)}, que colocou, ou quem administra pode apagar.`);
+    await G.change(`${d.meta.id}/f/${id}`, x => ({ id, by: x.by, at: x.at, del: Date.now(), delBy: me })); for (const x of [id, id + '-m']) await apagaFoto(`${d.meta.id}/${x}`);
+  },
+  // ---- combinados: enquete e lista moram no mesmo lugar
+  'comb.nova'(d, me, o) {
+    const id = uid(o.id), t = frase(o.titulo, 80, 'o título'); if (d.comb.some(q => q.id === id)) return; if (d.comb.filter(q => !q.del).length >= 60) bad('Já tem muita enquete e lista aqui. Apague as antigas.');
+    if (!['enquete', 'lista'].includes(o.tipo)) bad('Tipo inválido.'); if (!Array.isArray(o.ops)) bad('Opções inválidas.'); const ops = semRep(o.ops); if (o.tipo === 'enquete' && ops.length < 2) bad('Coloque pelo menos duas opções diferentes.'); if (ops.length > (o.tipo === 'enquete' ? 12 : 100)) bad('Tem opção demais.');
+    return G.put(`${d.meta.id}/q/${id}`, nota({ id, tipo: o.tipo, by: me, at: Date.now(), titulo: t, ops: ops.map(x => ({ id: rid(6), t: x, by: me })), ...(o.tipo === 'enquete' && { multi: o.multi === true, votos: {} }) }, me, `criou a ${o.tipo} ${t}`), { onlyIfNew: true });
+  },
+  'comb.mais': (d, me, o) => comb(d, o, q => { if (q.fim) bad('Essa enquete já acabou.'); const n = semRep(Array.isArray(o.ops) ? o.ops : [o.ops]).filter(x => !q.ops.some(y => same(y.t, x))); if (!n.length) bad('Isso já está aqui.'); if (q.ops.length + n.length > (q.tipo === 'enquete' ? 12 : 100)) bad('Chegou no limite de opções.'); return { ...q, ops: [...q.ops, ...n.map(t => ({ id: rid(6), t, by: me }))] }; }),
+  'enq.voto': (d, me, o) => comb(d, o, q => { if (q.tipo !== 'enquete') bad('Isso não é uma enquete.'); if (q.fim) bad('Essa enquete já acabou.'); const v = [...new Set(Array.isArray(o.v) ? o.v : [])].filter(x => q.ops.some(y => y.id === x)); if (v.length > 1 && !q.multi) bad('Aqui só dá para escolher uma.'); const votos = { ...q.votos }; if (v.length) votos[me] = v; else delete votos[me]; return { ...q, votos }; }),
+  'enq.fim': (d, me, o) => comb(d, o, q => { if (q.tipo !== 'enquete') bad('Isso não é uma enquete.'); dono(d, me, q, 'encerrar'); return !!q.fim === (o.on === true) ? null : nota({ ...q, fim: o.on === true ? Date.now() : undefined }, me, `${o.on === true ? 'encerrou' : 'reabriu'} a enquete ${q.titulo}`); }),
+  // lista: qualquer um pega, risca ou tira
+  'lis.item': (d, me, o) => comb(d, o, q => { const i = q.ops.findIndex(x => x.id === o.i); if (q.tipo !== 'lista' || i < 0) bad('Esse item não está mais na lista.'); const x = { ...q.ops[i] }; if (o.tira === true) return { ...q, ops: q.ops.filter((_, k) => k !== i) }; if (typeof o.pego === 'boolean') { if (o.pego && x.q && x.q !== me) bad(`${nome(d, x.q)} já pegou esse.`); if (o.pego) x.q = me; else delete x.q; } if (typeof o.ok === 'boolean') { if (o.ok) x.ok = me; else delete x.ok; } return { ...q, ops: q.ops.map((y, k) => k === i ? x : y) }; }),
+  'comb.del': (d, me, o) => comb(d, o, q => { dono(d, me, q, 'apagar'); return nota({ ...q, del: Date.now(), delBy: me }, me, `apagou a ${q.tipo} ${q.titulo}`); }),
   // sorteio dos títulos da retrospectiva: um número só, para todo mundo do grupo ver os mesmos
   'retro.sorte': d => G.change(`${d.meta.id}/meta`, g => ({ ...g, sorte: ((g.sorte || 0) + 1) % 1e6 })),
   'group.close'(d, me, o) { soAdmG(d, me); return G.change(`${d.meta.id}/meta`, g => nota({ ...g, closed: o.on ? Date.now() : null }, me, o.on ? 'encerrou o grupo' : 'reabriu o grupo')); },
@@ -366,8 +395,8 @@ async function handle(req, ctx) {
   if (p[2] === 'photo') {
     const key = `${gid}/${uid(p[3])}`;
     if (!post) { const x = await leFoto(key); if (!x) naoAchei(); return new Response(x, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } }); }
-    { const lim = plano(d.meta, await cobrando()); if (usoDe(d).fotos >= lim.fotos) (lim.nome === 'gratis' ? semPlano : bad)(`Este grupo já usou as ${lim.fotos} fotos do plano.${lim.nome === 'gratis' ? VEJA : ''}`); }
-    await K.limite('foto-' + u.id, 80, DIA, 'Você já mandou muitas fotos hoje.');
+    if (url.searchParams.has('album')) { if (d.fotos.filter(f => !f.del).length >= ALBUM) bad(`O álbum vai até ${ALBUM} fotos. Apague alguma para colocar outra.`); } else { const lim = plano(d.meta, await cobrando()); if (usoDe(d).fotos >= lim.fotos) (lim.nome === 'gratis' ? semPlano : bad)(`Este grupo já usou as ${lim.fotos} fotos do plano.${lim.nome === 'gratis' ? VEJA : ''}`); }
+    await K.limite('foto-' + u.id, 400, DIA, 'Você já mandou muitas fotos hoje.');
     const x = await req.arrayBuffer(), h = new Uint8Array(x, 0, Math.min(3, x.byteLength)); if (x.byteLength > 2_000_000) bad('A foto ficou grande demais.'); if (h[0] !== 0xff || h[1] !== 0xd8 || h[2] !== 0xff) bad('Envie uma foto.');
     await guardaFoto(key, x); return json({ ok: true });
   }

@@ -67,18 +67,45 @@ const pagou = (e, id) => e.kind === 'exp' ? paidBy(e)[id] || 0 : 0;
 const canEdit = e => e.by === S.me || (admin() && !S.members.find(m => m.id === e.by && m.claimed && !m.gone));
 const quemPagou = e => { const l = Object.entries(paidBy(e)).sort((a, b) => (b[0] === S.me) - (a[0] === S.me) || b[1] - a[1]).map(([i]) => nm(i)); return `${l.length > 3 ? `${l[0]} e mais ${l.length - 1}` : lista(l)} ${((v, q) => v[l.length < 2 ? q ? 0 : 1 : q ? 2 : 3])(e.back ? ['recebi de volta', 'recebeu de volta', 'recebemos de volta', 'receberam de volta'] : ['paguei', 'pagou', 'pagamos', 'pagaram'], S.me in paidBy(e))}`; };
 
-async function mandaFoto(id, url) {
+async function mandaFoto(id, url, q = '') {
   const b = new Blob([Uint8Array.from(atob(url.split(',')[1]), c => c.charCodeAt(0))], { type: 'image/jpeg' }); let r;
-  try { r = await fetch(`/api/g/${gid}/photo/${id}`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: b, credentials: 'same-origin' }); } catch { throw new Net('Sem internet agora.'); }
+  try { r = await fetch(`/api/g/${gid}/photo/${id}${q}`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: b, credentials: 'same-origin' }); } catch { throw new Net('Sem internet agora.'); }
   if (!r.ok) { const d = await r.json().catch(() => null), m = d?.error || 'A foto não subiu.'; const e = r.status >= 500 ? new Net(m) : new Error(m); e.status = r.status; throw e; }
 }
 // Diminui a foto no próprio celular: sobe rápido e continua legível
-async function encolhe(file) {
+async function encolhe(file) { return (await tamanhos(file, [[1500, .72]]))[0]; }
+async function tamanhos(file, l) {
   const u = URL.createObjectURL(file), i = new Image(); i.src = u;
   try { await i.decode(); } catch { throw new Error('Não deu para abrir essa foto.'); } finally { URL.revokeObjectURL(u); }
-  const k = Math.min(1, 1500 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement('canvas'); c.width = Math.round(i.naturalWidth * k); c.height = Math.round(i.naturalHeight * k);
-  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(i, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', .72);
+  return l.map(([lado, q]) => { const k = Math.min(1, lado / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(i.naturalWidth * k)); c.height = Math.max(1, Math.round(i.naturalHeight * k));
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(i, 0, 0, c.width, c.height); l.w ||= c.width; l.h ||= c.height; return c.toDataURL('image/jpeg', q); });
 }
+// ---------- álbum do rolê ----------
+const fotoU = (id, mini) => `/api/g/${gid}/photo/${esc(id)}${mini ? '-m' : ''}`, album = () => S.fotos || [], comb = () => S.comb || [];
+// as mais curtidas primeiro; no empate, a mais antiga
+const melhores = () => [...album()].sort((a, b) => b.l.length - a.l.length || a.dt - b.dt);
+let sobe = null, ordemF = 'dia'; const pintaSobe = () => { const e = $('#sobe'); if (e) e.innerHTML = sobe ? `<p>Subindo ${sobe.n + 1 > sobe.t ? sobe.t : sobe.n + 1} de ${sobe.t}</p><div class="t"><i style="width:${Math.max(4, sobe.n / sobe.t * 100)}%"></i></div>` : ''; };
+async function subirFotos(files) {
+  const l = [...files].slice(0, 60); if (!l.length) return; if (sobe) { sobe.t += l.length; sobe.l.push(...l); return pintaSobe(); }
+  sobe = { n: 0, t: l.length, l }; pintaSobe(); let ruins = 0, erro = '';
+  while (sobe.l.length) {
+    const f = sobe.l.shift();
+    try { const t = [[1500, .76], [380, .7]], [g, m] = await tamanhos(f, t), id = newId(); await Promise.all([mandaFoto(id, g, '?album'), mandaFoto(id + '-m', m, '?album')]); setState(await api(`g/${gid}/op`, { op: 'foto.add', id, dt: f.lastModified || Date.now(), w: t.w, h: t.h })); if (rota()[0] === 'fotos') render(true, true); }
+    catch (e) { ruins++; erro = e.message; if (e instanceof Net || e.status === 401 || e.status === 429 || /álbum vai até/.test(e.message)) { ruins += sobe.l.length; break; } }
+    sobe.n++; pintaSobe();
+  }
+  const ok = sobe.t - ruins; sobe = null; if (['fotos', 'inicio'].includes(rota()[0])) render(true, true);
+  toast(ruins ? `${ok ? `${ok} ${ok > 1 ? 'fotos subiram' : 'foto subiu'}. ` : ''}${ruins} não ${ruins > 1 ? 'foram' : 'foi'}: ${erro}` : ok > 1 ? `${ok} fotos no álbum.` : 'Foto no álbum.');
+}
+// a curtida aparece na hora e volta atrás se o servidor não aceitar
+async function curte(id) {
+  const f = album().find(x => x.id === id); if (!f) return; const on = !f.l.includes(S.me), pinta = () => { for (const b of app.querySelectorAll(`[data-a=curte][data-id="${id}"]`)) b.outerHTML = botaoC(album().find(x => x.id === id) || f); const t = $('#quemc'); if (t && rota()[1] === id) t.innerHTML = curtiram(album().find(x => x.id === id) || f); };
+  f.l = on ? [...f.l, S.me] : f.l.filter(i => i !== S.me); pinta(); if (on) navigator.vibrate?.(12);
+  try { setState(await api(`g/${gid}/op`, { op: 'foto.like', id, on })); pinta(); } catch (e) { f.l = on ? f.l.filter(i => i !== S.me) : [...f.l, S.me]; pinta(); toast(e.message); }
+}
+const curtiram = f => f.l.length ? `Curtiram: ${f.l.length > 3 ? `${f.l.length} pessoas` : lista([...f.l].sort((a, b) => (b === S.me) - (a === S.me)).map(nm))}` : 'Ninguém curtiu ainda';
+const botaoC = f => { const eu = f.l.includes(S.me); return `<button class="curte" data-a="curte" data-id="${esc(f.id)}" aria-pressed="${eu}" aria-label="${eu ? 'Descurtir' : 'Curtir'}">${ic('curtir', 26)}<span class="num">${f.l.length || ''}</span></button>`; };
+const enqAberta = () => comb().filter(q => q.tipo === 'enquete' && !q.fim && !q.votos[S.me]);
 let foto = null; // foto nova do formulário aberto
 let flushing = null;
 function flush() { return flushing ||= (async () => {
@@ -164,7 +191,7 @@ const fraseP = (de, para) => { const v = depois(de, para), D = mim(de), R = para
 function cartao(t) {
   const devo = t.from === S.me, rec = t.to === S.me, meu = devo || rec, av = pende(t.from, t.to), a = somaP(av), falta = t.total - a, o = M(devo ? t.to : t.from);
   const frase = devo ? `${nm(S.me)} pago ${esc(M(t.to).name)}` : rec ? `${esc(M(t.from).name)} paga para ${mim(S.me)}` : `${esc(M(t.from).name)} paga ${esc(M(t.to).name)}`;
-  const cv = M(t.from).inv, zap = `Oi ${M(t.from).name}! No racha do ${S.name} falta você me passar ${brl(falta)}. ${cv ? 'Veja o que foi cada coisa, sem criar conta (o link é só seu, não repasse)' : 'Os detalhes estão aqui'}: ${location.origin}/g/${gid}${cv ? '#eu-' + cv : ''}`;
+  const cv = M(t.from).inv, zap = `Oi ${M(t.from).name}! No racha do ${S.name} falta você me passar ${brl(falta)}. ${cv ? 'Veja o que foi cada coisa, sem criar conta (o link é só seu, não repasse)' : 'Os detalhes estão aqui'}: ${location.origin}/g/${gid}${cv ? '#eu-' + cv : ''}${rec && falta > 0 && M(S.me).pix ? `\n\nPix copia e cola, já com o valor:\n${pixCode(M(S.me).pix, falta)}` : ''}`;
   const pagar = `#pagar-${t.from}-${t.to}`, bt = [];
   if (devo && falta > 0) bt.push(`<a class="btn az peqb" href="${pagar}">${a ? `Pagar ${brl(falta)}` : M(t.to).pix ? 'Pagar com Pix' : 'Pagar'}</a>`);
   if (devo && a) bt.push(`<a class="btn peqb" href="#gasto-${esc(av[0].id)}">Ver o aviso</a>`);
@@ -202,7 +229,49 @@ function passes() {
   <button class="txt" data-a="pedegalera">${ic('manda', 20)} Perguntar no grupo quem topa rachar</button>
   <details><summary class="txt">Outras opções</summary><div class="acertos" style="margin-top:8px">${outros.map(k => cx(k)).join('')}${p.fala ? `<div class="acerto"><div class="linha"><div class="cresce"><h2>Evento gigante</h2><p class="mut peq">Mais de ${p.gentee} pessoas</p></div><b>Sob consulta</b></div><a class="btn" target="_blank" rel="noopener" href="${esc(linkFala(p.fala))}">Falar com a gente</a></div>` : ''}</div></details></section>`;
 }
+// uma enquete: a barra mostra quantos votaram em cada opção, e quem
+function cxEnq(q) {
+  const n = Object.keys(q.votos).length, c = Object.fromEntries(q.ops.map(o => [o.id, Object.keys(q.votos).filter(m => q.votos[m].includes(o.id))])), mx = Math.max(0, ...q.ops.map(o => c[o.id].length)), meu = q.votos[S.me] || [], meuQ = q.by === S.me || admin(), venc = q.ops.filter(o => mx && c[o.id].length === mx);
+  return `<section class="acerto enq"><div><h2>${esc(q.titulo)}</h2><p class="mut peq">${nm(q.by)} ${q.by === S.me ? 'criei' : 'criou'} ${quando(q.at)}${q.multi ? ', dá para escolher mais de uma' : ''}</p></div>
+  ${q.fim ? `<p class="deu">${!venc.length ? 'Ninguém votou.' : venc.length > 1 ? `Empate: <b>${lista(venc.map(o => esc(o.t)))}</b>` : `Ganhou <b>${esc(venc[0].t)}</b>`}</p>` : ''}
+  <div class="ops">${q.ops.map(o => { const v = c[o.id]; return `<button data-a="vota" data-id="${esc(q.id)}" data-o="${o.id}" aria-pressed="${meu.includes(o.id)}" ${q.fim ? 'disabled' : ''}><i style="width:${n ? v.length / n * 100 : 0}%"></i><span class="cresce"><b>${esc(o.t)}</b>${v.length ? `<span class="peq">${v.length > 4 ? `${v.length} pessoas` : lista(v.map(nm))}</span>` : ''}</span><span class="num">${v.length || ''}</span></button>`; }).join('')}</div>
+  <p class="mut peq">${n ? `${n} de ${ativos().length} ${n > 1 ? 'votaram' : 'votou'}.` : 'Ninguém votou ainda.'}</p>
+  ${q.fim ? '' : `<form data-f="maisop" data-id="${esc(q.id)}" class="linha"><input type="text" id="mo-${esc(q.id)}" maxlength="60" placeholder="Outra opção" aria-label="Outra opção" autocomplete="off"><button class="btn">Pôr</button></form>`}
+  <div class="par"><button class="btn peqb" data-a="mandacomb" data-id="${esc(q.id)}">${ic('manda', 20)} Mandar</button>${meuQ ? `<button class="btn peqb" data-a="fimenq" data-id="${esc(q.id)}">${q.fim ? 'Reabrir' : 'Encerrar'}</button>` : ''}</div>${meuQ ? `<button class="txt" data-a="delcomb" data-id="${esc(q.id)}">Apagar</button>` : ''}</section>`;
+}
+function cxLista(q) {
+  const f = q.ops.filter(o => o.ok).length, l = [...q.ops].sort((a, b) => !!a.ok - !!b.ok), meuQ = q.by === S.me || admin();
+  return `<section class="acerto lst"><div class="linha"><div class="cresce"><h2>${esc(q.titulo)}</h2><p class="mut peq">${q.ops.length ? `${f} de ${q.ops.length} ${f === 1 ? 'pronto' : 'prontos'}` : 'Lista vazia'}</p></div></div>
+  <ul>${l.map(o => `<li class="${o.ok ? 'foi' : ''}"><button class="chk" data-a="risca" data-id="${esc(q.id)}" data-i="${o.id}" role="checkbox" aria-checked="${!!o.ok}" aria-label="${esc(o.t)}">${o.ok ? ic('ok', 20) : ''}</button><span class="it"><span>${esc(o.t)}</span>${o.q ? `<button class="quemp" data-a="pega" data-id="${esc(q.id)}" data-i="${o.id}" ${o.q === S.me && !o.ok ? '' : 'disabled'}>${bola(o.q)}${o.q === S.me ? 'Eu' : esc(M(o.q).name)}</button>` : o.ok ? '' : `<button class="quemp" data-a="pega" data-id="${esc(q.id)}" data-i="${o.id}">Deixa comigo</button>`}</span><button class="x" data-a="tiraitem" data-id="${esc(q.id)}" data-i="${o.id}" aria-label="Tirar ${esc(o.t)}">${ic('fecha', 18)}</button></li>`).join('')}</ul>
+  <form data-f="maisop" data-id="${esc(q.id)}" class="linha"><input type="text" id="mo-${esc(q.id)}" maxlength="60" placeholder="Carvão, gelo, caixa de som" aria-label="Pôr na lista" autocomplete="off"><button class="btn">Pôr</button></form>
+  <div class="par"><button class="btn peqb" data-a="mandacomb" data-id="${esc(q.id)}">${ic('manda', 20)} Mandar</button>${meuQ ? `<button class="btn peqb" data-a="delcomb" data-id="${esc(q.id)}">Apagar lista</button>` : ''}</div></section>`;
+}
 const V = {
+  combinados() {
+    const l = comb(), ab = l.filter(q => !q.fim), fi = l.filter(q => q.fim);
+    return `${barra('Enquetes e listas')}<main class="pag sub" style="padding-top:8px"><div class="par"><a class="btn am" href="#criar-enquete">Nova enquete</a><a class="btn" href="#criar-lista">Nova lista</a></div>
+    ${l.length ? '' : '<p class="vazio">Nada combinado ainda. Faça uma enquete para decidir onde ir, ou uma lista do que levar.</p>'}<div class="acertos">${ab.map(q => q.tipo === 'enquete' ? cxEnq(q) : cxLista(q)).join('')}</div>${fi.length ? `<section><h2 class="tit">Já decidido</h2><div class="acertos">${fi.map(cxEnq).join('')}</div></section>` : ''}</main>`;
+  },
+  criar(k) {
+    const e = k !== 'lista'; return `${barra(e ? 'Nova enquete' : 'Nova lista')}<main class="pag sub"><form data-f="criacomb" data-id="${e ? 'enquete' : 'lista'}" class="form"><label class="campo"><span>${e ? 'O que a gente decide?' : 'Nome da lista'}</span><input type="text" id="ctit" maxlength="80" placeholder="${e ? 'Onde a gente janta?' : 'O que levar'}" autocomplete="off"></label>
+    ${e ? '' : `<div class="chips">${['O que levar', 'O que fazer', 'Compras'].map(t => `<button type="button" style="padding-inline:16px" data-a="nomel" data-k="${t}">${t}</button>`).join('')}</div>`}<label class="campo"><span>${e ? 'Opções' : 'Itens'}</span><small>${e ? 'Uma por linha. Qualquer um pode pôr mais depois.' : 'Um por linha. Dá para deixar vazio e ir pondo depois.'}</small><textarea id="cops" rows="5" maxlength="4000" placeholder="${e ? 'Pizza\nSushi\nChurrasco' : 'Carvão\nGelo\nCaixa de som'}"></textarea></label>
+    ${e ? '<label class="varias"><input type="checkbox" id="cmul"><span>Pode escolher mais de uma</span></label>' : ''}<button class="btn am">Criar ${e ? 'enquete' : 'lista'}</button></form></main>`;
+  },
+  fotos() {
+    const all = album(), l = ordemF === 'top' ? melhores() : all, d = x => { const t = new Date(x.dt); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; }, gr = [];
+    for (const f of l) { const k = ordemF === 'top' ? 'top' : d(f); if (gr.at(-1)?.[0] !== k) gr.push([k, []]); gr.at(-1)[1].push(f); }
+    const cel = f => `<li><a href="#foto-${esc(f.id)}" aria-label="Foto de ${esc(M(f.by).name)}, ${f.l.length} ${f.l.length === 1 ? 'curtida' : 'curtidas'}"><img src="${fotoU(f.id, 1)}" alt="" loading="lazy" decoding="async">${f.l.length ? `<span>${ic('curtir', 15)}${f.l.length}</span>` : ''}</a></li>`;
+    return `${barra('Fotos do rolê')}<main class="pag sub" style="padding-top:8px"><label class="btn am" for="fotosn">${ic('camera')} Colocar fotos</label><input type="file" id="fotosn" accept="image/*" multiple class="some"><div id="sobe" class="sobe barras" aria-live="polite"></div>
+    ${all.length ? `<div class="chips"><button style="padding-inline:16px" data-a="ordemf" data-k="dia" aria-pressed="${ordemF === 'dia'}">Por dia</button><button style="padding-inline:16px" data-a="ordemf" data-k="top" aria-pressed="${ordemF === 'top'}">Mais curtidas</button></div>${gr.map(([k, fs]) => `<section>${k === 'top' ? '' : `<h3 class="dia">${dia(k)}</h3>`}<ul class="grade">${fs.map(cel).join('')}</ul></section>`).join('')}<p class="mut peq">Só quem é do grupo vê. As mais curtidas entram no filme do rolê.</p>` : '<p class="vazio">Nenhuma foto ainda. Suba as suas e curta as melhores: elas entram no filme do rolê quando o grupo encerrar.</p>'}
+    ${temRetro(numeros(vivos())) && all.length ? `<button class="btn" data-a="retro">${ic('filme')} ${S.closed ? 'Ver o filme do rolê' : 'Ver a prévia do filme'}</button>` : ''}</main>`;
+  },
+  foto(id) {
+    const l = ordemF === 'top' ? melhores() : album(), i = l.findIndex(f => f.id === id), f = l[i]; if (!f) return sumiu();
+    const b = (k, t, c) => l[k] ? `<button class="redondo ${c}" data-a="vaifoto" data-id="${esc(l[k].id)}" aria-label="${t}">${ic(c === 'an' ? 'volta' : 'vai', 28)}</button>` : ''; for (const k of [i + 1, i - 1]) if (l[k]) new Image().src = fotoU(l[k].id);
+    return `<div class="fotov"><header><button class="redondo" data-a="voltar" aria-label="Voltar">${ic('volta', 28)}</button><span class="cresce num">${i + 1} de ${l.length}</span><button class="redondo" data-a="mandafoto" data-id="${esc(id)}" aria-label="Mandar ou salvar">${ic('manda', 24)}</button>${f.by === S.me || admin() ? `<button class="redondo" data-a="delfoto" data-id="${esc(id)}" aria-label="Apagar">${ic('lixo', 24)}</button>` : ''}</header>
+    <div class="palco" style="background-image:url('${fotoU(id, 1)}')"><img src="${fotoU(id)}" alt="Foto de ${esc(M(f.by).name)}" width="${+f.w}" height="${+f.h}" draggable="false">${b(i - 1, 'Anterior', 'an')}${b(i + 1, 'Próxima', 'pr')}</div>
+    <footer>${av(f.by, 'm')}<span class="cresce"><b class="corta">${nm(f.by)}</b><span class="peq corta" id="quemc">${curtiram(f)}</span></span>${botaoC(f)}</footer></div>`;
+  },
   inicio() {
     const { b, t } = conta(), v = b[S.me].bal, es = vivos();
     const cm = Object.fromEntries(S.members.map(m => [m.id, entre(t, S.me, m.id)])); // a conta de cada um com você, não com o grupo
@@ -212,6 +281,8 @@ const V = {
     const semConta = ativos().filter(m => !m.claimed), fazer = [
       S.pedidos?.length && ['#galera', `${S.pedidos.length === 1 ? esc(S.pedidos[0].conta) + ' quer entrar' : S.pedidos.length + ' pessoas querem entrar'} no grupo`, 'Aprove ou recuse'],
       !M(S.me).pix && ['!meupix', 'Cadastre o seu Pix', 'Quem me deve paga em um toque, com o valor certo'],
+      ...enqAberta().slice(0, 2).map(q => ['#combinados', `Vote: ${esc(q.titulo)}`, `${Object.keys(q.votos).length} de ${ativos().length} já votaram`]),
+      admin() && !S.closed && S.fim && S.fim < today() && ['!encerra', 'A viagem acabou? Feche com o filme', 'Trava os gastos e junta fotos e números'],
       admin() && semConta.length && ['#galera', `Chame ${semConta.length > 2 ? `as ${semConta.length} pessoas que faltam` : lista(semConta.map(m => esc(m.name)))}`, 'Quem não entrou não vê o que deve'],
     ].filter(Boolean);
     const centro = !es.length ? `<h1>Mesa vazia</h1><p>Registre o primeiro gasto aqui embaixo.</p>`
@@ -221,11 +292,12 @@ const V = {
     ${mesa(ord, centro, id => `<button data-a="ir" data-h="pessoa-${id}" aria-label="Painel de ${esc(M(id).name)}, ${cm[id] > 0 ? 'me deve ' + brl(cm[id]) : cm[id] < 0 ? 'eu devo ' + brl(-cm[id]) : 'quite comigo'}">${av(id)}<span><span class="corta">${esc(M(id).name)}</span>${cm[id] ? `<span class="rot">${cm[id] > 0 ? 'me deve' : 'eu devo'}</span><b>${brl(Math.abs(cm[id]))}</b>` : '<b>quite</b>'}</span></button>`)}${outros0.length > 8 ? `<a class="btn cheio vermais" href="#galera">Ver as outras ${restam} pessoas</a>` : ''}</section>
     <main class="pag">${avisos()}${S.closed ? `<div class="aviso">${ic('ok')}<span>Grupo encerrado. Falta só acertar o que ficou.</span></div>` : ''}
     ${(p => p?.nome === 'gratis' && !p.pede && (p.uso.gastos >= p.gastos * .7) ? `<a class="aviso liso" href="#plano"><span class="cresce">${p.uso.gastos >= p.gastos ? 'Acabaram os gastos do plano grátis.' : `Restam ${p.gastos - p.uso.gastos} gastos no plano grátis.`} <b>Ver passes</b></span>${ic('vai', 20)}</a>` : '')(S.plano)}
-    ${temRetro(numeros(es)) && !store.get('racha_ret_' + gid, null) ? `<a class="chamaret" href="#dashboard"><h2>Saiu a retrospectiva do grupo</h2><p>Quem mais gastou, a tartaruga do Pix e o meu título.</p><span class="btn pr">Ver agora</span></a>` : ''}
+    ${S.closed && temRetro(numeros(es)) ? `<button class="chamaret" data-a="retro"><h2>O filme do rolê tá pronto</h2><p>${album().length ? 'As melhores fotos, ' : ''}${album().length ? 'os' : 'Os'} números e os títulos de todo mundo.</p><span class="btn pr">Assistir</span></button>` : temRetro(numeros(es)) && !store.get('racha_ret_' + gid, null) ? `<a class="chamaret" href="#dashboard"><h2>Saiu a retrospectiva do grupo</h2><p>Quem mais gastou, a tartaruga do Pix e o meu título.</p><span class="btn pr">Ver agora</span></a>` : ''}
     ${fazer.length ? `<section><h2 class="tit">Para fazer</h2><div class="links">${fazer.map(([h, t, x]) => h[0] === '!' ? `<button data-a="${h.slice(1)}">${t}<span>${x}</span></button>` : `<a href="${h}">${t}<span>${x}</span></a>`).join('')}</div></section>` : ''}
     ${conf.length ? `<section><div class="cab"><h2>Caiu na sua conta?</h2></div><div class="acertos">${conf.map(e => `<div class="acerto"><div class="linha">${av(e.from, 'm')}<b class="cresce">${esc(M(e.from).name)} disse que pagou</b><span class="num pos">${brl(e.total)}</span></div><p class="mut peq">Olhe no seu banco antes de confirmar. Só depois disso a dívida some.${(f => f && ' ' + f)(fraseP(e.from, S.me))}</p>${e.flag ? '<p class="peq neg">Eu avisei que não caiu.</p>' : ''}${confirmaPag(e)}</div>`).join('')}</div></section>` : ''}
     ${devo.length || soltos() ? `<section><div class="cab"><h2>${devo.length ? 'Eu preciso pagar' : 'Esperando confirmação'}</h2></div><div class="acertos">${devo.map(cartao).join('')}${soltos()}</div></section>` : ''}
     ${S.closed ? '' : `<form data-f="rapido" class="rapido"><label for="rap"><h2>O que eu paguei?</h2></label><div class="linha"><input type="text" id="rap" maxlength="160" placeholder="cerveja 80" autocomplete="off" enterkeyhint="go"><button class="btn am" aria-label="Registrar">${ic('mais')}</button></div><p class="mut peq" id="rapd">${dicaRapida('')}</p></form>`}
+    <section class="doRole">${album().length ? `<a class="tira" href="#fotos" aria-label="Fotos do rolê">${album().slice(-4).reverse().map(f => `<img src="${fotoU(f.id, 1)}" alt="" loading="lazy" decoding="async">`).join('')}</a>` : ''}<div class="par"><a class="btn" href="#fotos">${ic('camera')} ${album().length ? `${album().length} ${album().length > 1 ? 'fotos' : 'foto'}` : 'Fotos'}</a><a class="btn" href="#combinados">${ic('lista')} Enquete e lista</a></div></section>
     ${er.length ? `<div class="aviso erro"><span class="cresce">${er.length === 1 ? `Avisaram que tem erro em <b>${esc(er[0].desc || 'um acerto')}</b>.` : `Tem ${er.length} lançamentos marcados com erro.`}</span><a class="txt" href="#${er.length === 1 ? 'gasto-' + esc(er[0].id) : 'gastos'}">Ver</a></div>` : ''}
     ${ult.length ? `<section><div class="cab"><h2>O que a galera registrou</h2><a class="txt" href="#gastos">Ver tudo</a></div>${nv ? `<p class="mut">${nv} ${nv > 1 ? 'novidades' : 'novidade'} desde a sua última visita.</p>` : ''}<ul class="lista">${ult.map(e => linhaE(e)).join('')}</ul></section>` : ''}
     ${rec.length ? `<section><div class="cab"><h2>Quem me deve</h2></div><div class="acertos">${rec.slice(0, 5).map(cartao).join('')}</div>${rec.length > 5 ? `<a class="btn cheio" style="margin-top:12px" href="#acertos">Ver todos os ${rec.length}</a>` : ''}</section>` : es.length && !devo.length ? `<p class="vazio">Nada para eu acertar agora.</p>` : ''}
@@ -379,12 +451,12 @@ matchMedia('(prefers-color-scheme:dark)').addEventListener?.('change', () => { i
 // Espera o servidor responder, para nunca contar com número velho.
 let fresco = false; const temRetro = q => q && q.n >= 3 && q.total > 0;
 function tentaRetro() {
-  if (!fresco || !S || S.locked || retroAberta() || !['dashboard', 'resumo'].includes(rota()[0]) || document.querySelector('dialog,.rt') || store.get('racha_ret_' + gid, null) || !temRetro(numeros(vivos()))) return false;
+  if (!fresco || !S || S.locked || retroAberta() || !['dashboard', 'resumo'].includes(rota()[0]) || document.querySelector('dialog,.rt') || store.get((S.closed ? 'racha_fim_' : 'racha_ret_') + gid, null) || !temRetro(numeros(vivos()))) return false;
   mostraRetro(); return true;
 }
 function mostraRetro() {
-  store.set('racha_ret_' + gid, Date.now()); const es = vivos(), tom = c => { const e = document.createElement('i'); e.className = c; e.hidden = true; document.body.append(e); const v = getComputedStyle(e).backgroundColor; e.remove(); return v; };
-  const H = historia({ S, es, dm, curto, mem: store.get('racha_sorte', {}), guarda: m => store.set('racha_sorte', m), sorteia: async () => { const d = await api(`g/${gid}/op`, { op: 'retro.sorte' }); setState(d); return d.sorte; }, av: i => av(i, 'm'), tempo: demora(es, today()), nm, sigla, vb, brl, esc, nd, pcento, cats: CATS, cru: i => M(i).name, cor: i => tom('c' + (+M(i).color || 0)), corCat: c => tom('k-' + (CATS[c] ? c : 'outros')), ini: i => { const n = [...M(i).name.trim()], k = n[0].toUpperCase(); return S.members.some(m => m.id !== i && [...m.name.trim()][0].toUpperCase() === k) && n[1] ? k + n[1].toLowerCase() : k; }, diaC: d => { const [y, m, x] = d.split('-').map(Number); return new Date(y, m - 1, x).toLocaleDateString('pt-BR', { day: 'numeric', month: 'long' }); } });
+  store.set('racha_ret_' + gid, Date.now()); if (S.closed) store.set('racha_fim_' + gid, 1); const es = vivos(), tom = c => { const e = document.createElement('i'); e.className = c; e.hidden = true; document.body.append(e); const v = getComputedStyle(e).backgroundColor; e.remove(); return v; };
+  const H = historia({ S, es, fim: !!S.closed, fotos: melhores().map(f => ({ u: fotoU(f.id), m: fotoU(f.id, 1), by: f.by, l: f.l.length })), dm, curto, mem: store.get('racha_sorte', {}), guarda: m => store.set('racha_sorte', m), sorteia: async () => { const d = await api(`g/${gid}/op`, { op: 'retro.sorte' }); setState(d); return d.sorte; }, av: i => av(i, 'm'), tempo: demora(es, today()), nm, sigla, vb, brl, esc, nd, pcento, cats: CATS, cru: i => M(i).name, cor: i => tom('c' + (+M(i).color || 0)), corCat: c => tom('k-' + (CATS[c] ? c : 'outros')), ini: i => { const n = [...M(i).name.trim()], k = n[0].toUpperCase(); return S.members.some(m => m.id !== i && [...m.name.trim()][0].toUpperCase() === k) && n[1] ? k + n[1].toLowerCase() : k; }, diaC: d => { const [y, m, x] = d.split('-').map(Number); return new Date(y, m - 1, x).toLocaleDateString('pt-BR', { day: 'numeric', month: 'long' }); } });
   abreRetro(H, { brl, toast, zoa: !!store.get('racha_zoa', false), guardaZoa: z => store.set('racha_zoa', z || null), aoFim: () => { if (['dashboard', 'resumo'].includes(rota()[0])) { render(true, true); fimDash(); montaDash(true); } else render(true, true); } });
 }
 function mandaDash() {
@@ -480,16 +552,16 @@ function lobby() {
 }
 
 // ---------- navegação ----------
-const rota = () => { const [v, ...a] = (location.hash.slice(1) || 'inicio').split('-'); return Object.hasOwn(V, v) ? [v, ...(v === 'gasto' || v === 'editar' || v === 'mudar' ? [a.join('-')] : a)] : ['inicio']; };
-let atual = '';
+const rota = () => { const [v, ...a] = (location.hash.slice(1) || 'inicio').split('-'); return Object.hasOwn(V, v) ? [v, ...(v === 'gasto' || v === 'editar' || v === 'mudar' || v === 'foto' ? [a.join('-')] : a)] : ['inicio']; };
+let atual = '', yFotos = 0;
 function render(mesma, forcar) {
   if (!S) return;
   if (S.locked) { if (mesma && !forcar && $('.porta')) return; const id = document.activeElement?.id, vs = [...app.querySelectorAll('.porta-f input')].map(i => [i.id, i.value]); app.innerHTML = lobby(); if (mesma) for (const [i, v] of vs) if ($('#' + i)) $('#' + i).value = v; if (id && $('#' + id)) $('#' + id).focus(); return; }
-  const [v, ...a] = rota(), nova = location.hash !== atual;
-  const comForm = ['novo', 'editar', 'pagar', 'mudar', 'grupo'].includes(v);
+  const [v, ...a] = rota(), nova = location.hash !== atual; if (nova && atual === '#fotos') yFotos = scrollY;
+  const comForm = ['novo', 'editar', 'pagar', 'mudar', 'grupo', 'criar'].includes(v);
   if (mesma && !forcar && !nova && (comForm || (app.contains(document.activeElement) && document.activeElement.matches('input,select,textarea')))) return; // não mexe enquanto a pessoa digita
   if (nova) { if (!['novo', 'editar'].includes(v)) { F = null; foto = null; } if (!['pagar', 'mudar'].includes(v)) P = null; }
-  const y = scrollY, dig = nova ? [] : ['rap', 'com', 'nomem'].map(i => [i, $('#' + i)?.value]).filter(x => x[1]); fimDash(); app.innerHTML = V[v](...a); if (v === 'dashboard' || v === 'resumo') { if (!tentaRetro() && !retroAberta()) montaDash(nova); } for (const [i, x] of dig) if ($('#' + i)) { $('#' + i).value = x; if (i === 'rap') $('#rapd').innerHTML = dicaRapida(x); if (i === 'nomem') $('#prevn').innerHTML = previaN(x); } if (nova) { atual = location.hash; scrollTo(0, 0); if (v === 'novo' && F && !F.total) $('#total')?.focus(); } else scrollTo(0, y);
+  const y = scrollY, dig = nova ? [] : ['rap', 'com', 'nomem', ...[...app.querySelectorAll('[id^=mo-]')].map(e => e.id)].map(i => [i, $('#' + i)?.value]).filter(x => x[1]); fimDash(); app.innerHTML = V[v](...a); if (v === 'dashboard' || v === 'resumo') { if (!tentaRetro() && !retroAberta()) montaDash(nova); } for (const [i, x] of dig) if ($('#' + i)) { $('#' + i).value = x; if (i === 'rap') $('#rapd').innerHTML = dicaRapida(x); if (i === 'nomem') $('#prevn').innerHTML = previaN(x); } if (v === 'fotos') pintaSobe(); if (nova) { const de = atual; atual = location.hash; scrollTo(0, v === 'fotos' && de.startsWith('#foto-') ? yFotos : 0); if (v === 'novo' && F && !F.total) $('#total')?.focus(); } else scrollTo(0, y);
   document.title = S.name + ' | Racha Aí';
   // conta como visto só o que ficou mesmo na tela por uns segundos
   clearTimeout(vendo); if (v === 'inicio' || v === 'gastos') { const m = Math.max(0, ...S.entries.map(e => e.at)); vendo = setTimeout(() => { if (!document.hidden) store.set('racha_visto_' + gid, Math.max(m, store.get('racha_visto_' + gid, 0))); }, 2500); }
@@ -531,6 +603,15 @@ const A = {
     F = { ...f, me: S.me, id: newId(), date: today(), photo: null, payer: S.me, multi: false, pays: {}, who: f.who.filter(i => ok.has(i)), parts: so(f.parts), vals: so(f.vals), items: f.items.map(i => ({ ...i, who: i.who.filter(x => ok.has(x)) })) }; foto = null; guarda(); ir('novo');
   },
   dper: d => ir(d.k ? 'dashboard-' + d.k : 'dashboard', true), dquem: d => { dash.quem = d.k; render(true, true); }, dmanda: () => mandaDash(), retro: () => mostraRetro(), meupix: () => boasVindas({ user: S.user, so: 'pix', aoSalvar: () => refresh(true) }), tutorial: () => boasVindas({ so: 'tutorial' }),
+  curte: d => curte(d.id), vaifoto: d => ir('foto-' + d.id, true), ordemf: d => { ordemF = d.k; render(true, true); }, nomel: d => { $('#ctit').value = d.k; $('#cops').focus(); },
+  delfoto: async d => { if (await confirma('Apagar essa foto?', 'Ela some do álbum de todo mundo, e não dá para recuperar.', 'Apagar', true)) { const l = ordemF === 'top' ? melhores() : album(), i = l.findIndex(f => f.id === d.id), p = l[i + 1] || l[i - 1]; if (await op({ op: 'foto.del', id: d.id }, 'Foto apagada.')) p ? ir('foto-' + p.id, true) : voltar(); } },
+  mandafoto: async d => { try { const b = await (await fetch(fotoU(d.id), { credentials: 'same-origin' })).blob(), f = new File([b], 'role.jpg', { type: 'image/jpeg' }); if (navigator.canShare?.({ files: [f] })) try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = 'role.jpg'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 8000); } catch { toast('Não deu para abrir a foto. Tente de novo.'); } },
+  vota: d => { const q = comb().find(x => x.id === d.id); if (!q || q.fim) return; const m = q.votos[S.me] || [], v = m.includes(d.o) ? m.filter(i => i !== d.o) : q.multi ? [...m, d.o] : [d.o]; const antes = { ...q.votos }; if (v.length) q.votos[S.me] = v; else delete q.votos[S.me]; render(true, true); op({ op: 'enq.voto', id: d.id, v }).then(ok => { if (!ok) { q.votos = antes; render(true, true); } }); },
+  fimenq: async d => { const q = comb().find(x => x.id === d.id); if (q.fim || await confirma('Encerrar a enquete?', 'Ninguém mais vota. Dá para reabrir.', 'Encerrar')) op({ op: 'enq.fim', id: d.id, on: !q.fim }); },
+  delcomb: async d => { const q = comb().find(x => x.id === d.id); if (await confirma(`Apagar ${q.tipo === 'lista' ? 'a lista' : 'a enquete'}?`, `“${q.titulo}” some para todo mundo.`, 'Apagar', true)) op({ op: 'comb.del', id: d.id }, 'Apagado.'); },
+  risca: d => { const o = comb().find(x => x.id === d.id)?.ops.find(x => x.id === d.i); if (o) op({ op: 'lis.item', id: d.id, i: d.i, ok: !o.ok }); }, pega: d => { const o = comb().find(x => x.id === d.id)?.ops.find(x => x.id === d.i); if (o) op({ op: 'lis.item', id: d.id, i: d.i, pego: o.q !== S.me }); },
+  tiraitem: d => { const t = comb().find(x => x.id === d.id)?.ops.find(x => x.id === d.i)?.t; op({ op: 'lis.item', id: d.id, i: d.i, tira: true }).then(ok => ok && toast(`${t} saiu da lista.`, 'Desfazer', () => op({ op: 'comb.mais', id: d.id, ops: [t] }))); },
+  mandacomb: d => { const q = comb().find(x => x.id === d.id), c = o => Object.values(q.votos || {}).filter(v => v.includes(o.id)).length; mandar(`*${S.name}*\n${q.titulo}\n\n${q.ops.map(o => q.tipo === 'lista' ? `${o.ok ? '✅' : '⬜'} ${o.t}${o.q ? ` (${M(o.q).name})` : ''}` : `• ${o.t}${c(o) ? `: ${c(o)}` : ''}`).join('\n')}\n\n${q.tipo === 'lista' ? 'Escolha o que é seu aqui:' : q.fim ? 'Resultado:' : 'Vote aqui:'}`, `${location.origin}/g/${gid}#combinados`, 'Mensagem copiada. Cole no grupo.'); },
   naocaiu: d => op({ op: 'entry.comment', id: d.id, text: 'Esse pagamento ainda não caiu na minha conta.', flag: true }, 'Avisado. A dívida continua valendo.'),
   rachaplano: d => { F = { ...rascunho(), id: newId(), total: S.plano[d?.k || 'avulso'], desc: 'Passe do Racha Aí', payer: S.me, who: ativos().map(m => m.id), mode: 'equal', cat: 'outros', auto: false }; guarda(); if (location.hash === '#novo') render(true, true); else ir('novo'); }, comprar: async d => { const p = S.plano, v = p[d.k], e = document.createElement('div'); e.innerHTML = `<p class="mut peq">1. Copie o código e pague no app do banco. Confira se aparece <b></b>.</p><button type="button" class="btn am cheio" style="margin:12px 0">Copiar código Pix</button><p class="mut peq">2. Pagou? Toque em Já paguei e o grupo é liberado na hora.</p>`; e.querySelector('b').textContent = p.pix.name; e.querySelector('button').onclick = () => copiar(pixCode(p.pix, v), 'Código Pix copiado. Cole no app do banco.');
     if (await janela({ titulo: `Pagar ${brl(v)}`, texto: d.k === 'evento' ? `Passe Evento, até ${p.gentee} pessoas.` : d.k === 'anual' ? 'Passe do ano, 12 meses.' : `Passe da viagem, ${p.dias} dias.`, sim: 'Já paguei', nao: 'Voltar', extra: e }, async () => { setState(await api(`g/${gid}/op`, { op: 'plan.ask', k: d.k })); })) { render(true, true); toast(S.plano.nome === 'completo' ? 'Liberado para o grupo todo. Bora lançar.' : 'Avisado. Falta a gente conferir o Pix.', 'Rachar o valor', () => A.rachaplano({ k: d.k })); } },
@@ -542,7 +623,7 @@ const A = {
   avisa: d => avisa(entries().find(e => e.id === d.id)), resolve: d => op({ op: 'entry.solve', id: d.id }, 'Marcado como resolvido.'),
   ...AJUDA(async () => { location.href = '/app#conta'; }),
   outro: d => { entrando = !!d.k; render(false, true); }, aceita: async () => { try { setState(await api(`g/${gid}/join`, { inv })); atual = ''; render(false, true); toast('Você entrou no grupo.'); } catch (e) { $('#ja').textContent = e.message; } }, trocaconta: async () => { try { await api('auth/logout', {}); await refresh(true); render(false, true); } catch (e) { toast(e.message); } },
-  encerra: async () => { const f = !S.closed; if (!f || await confirma('Encerrar o grupo?', 'Ninguém mais lança, edita ou apaga gasto. Os pagamentos continuam liberados, e você pode reabrir.', 'Encerrar')) op({ op: 'group.close', on: f }, f ? 'Grupo encerrado.' : 'Grupo reaberto.'); },
+  encerra: async () => { const f = !S.closed; if (!f || await confirma('Encerrar o grupo?', 'Ninguém mais lança, edita ou apaga gasto, e o filme do rolê fica pronto para todo mundo. Os pagamentos continuam liberados, e você pode reabrir.', 'Encerrar')) { const filme = f && temRetro(numeros(vivos())); if (await op({ op: 'group.close', on: f }, filme ? null : f ? 'Grupo encerrado.' : 'Grupo reaberto.') && filme) mostraRetro(); } },
   sairg: async () => { if (await confirma('Sair do grupo?', 'Para voltar, você vai precisar de um convite novo.', 'Sair', true)) try { await api(`g/${gid}/op`, { op: 'member.leave' }); store.set('racha_cache_' + gid, null); store.set('racha_eu', null); location.replace('/app'); } catch (e) { toast(e.message); } },
   passaadm: async d => { if (await confirma(`Passar a administração para ${M(d.id).name}?`, 'Você deixa de administrar este grupo. Só essa pessoa pode devolver.', 'Passar')) op({ op: 'group.admin', id: d.id }, 'Administração passada.'); },
   desliga: async d => { if (await confirma(`Desligar a conta de ${M(d.id).name}?`, 'Use se outra pessoa entrou no lugar dela. A conta perde o acesso a este grupo e você manda um convite novo.', 'Desligar', true)) op({ op: 'member.unlink', id: d.id }, 'Desligado. Agora mande um convite novo.'); },
@@ -601,7 +682,7 @@ app.addEventListener('input', e => {
   else if (t.id === 'busca') { busca = t.value; $('#res').innerHTML = resultado(); }
 });
 
-app.addEventListener('change', async e => { if (e.target.id === 'gtipo') $('#gdatas').hidden = e.target.value !== 'viagem'; if (e.target.id !== 'foto' || !e.target.files[0]) return; const f = F; try { const u = await encolhe(e.target.files[0]); if (F === f) { foto = u; F.photo = null; redesenha(); } } catch (x) { toast(x.message); } });
+app.addEventListener('change', async e => { if (e.target.id === 'fotosn') { const l = [...e.target.files]; e.target.value = ''; return subirFotos(l); } if (e.target.id === 'gtipo') $('#gdatas').hidden = e.target.value !== 'viagem'; if (e.target.id !== 'foto' || !e.target.files[0]) return; const f = F; try { const u = await encolhe(e.target.files[0]); if (F === f) { foto = u; F.photo = null; redesenha(); } } catch (x) { toast(x.message); } });
 
 async function dentro() { // já com sessão: aceita o convite, se houver, e abre o grupo
   let d = await api(`g/${gid}` + par()); if (d.locked && d.who) d = await api(`g/${gid}/join`, { inv });
@@ -611,6 +692,8 @@ const E = {
   async entrar() { const d = await fazLogin(); lembra(d.user); await dentro(); },
   async criarconta() { const d = await api('auth/signup', { ...lerCriar(), gid, ...(inv ? { inv } : { link: lk }) }); lembra(d.user); await dentro(); boasVindas({ user: d.user, aoSalvar: () => refresh(true), aoFim: tentaRetro }); },
   rapido() { const r = entende($('#rap').value, ativos(), S.me, today()); if (!r.desc && !r.total) return $('#rap').focus(); F = { ...rascunho(), id: newId(), total: r.total, desc: r.desc, payer: r.payer, date: r.date, who: r.who || ativos().map(m => m.id), mode: 'equal', multi: false, pays: {}, back: false, obs: '', ab: [], cat: ADIV.find(([, x]) => x.test(r.desc))?.[0] || 'outros', auto: true }; guarda(); ir('novo'); },
+  async criacomb(f) { const id = newId(), e = f.dataset.id, t = $('#ctit').value.trim(), l = $('#cops').value.split('\n').map(x => x.trim()).filter(Boolean); if (!t) { $('#ctit').focus(); return toast(e === 'enquete' ? 'Escreva a pergunta.' : 'Dê um nome para a lista.'); } if (e === 'enquete' && l.length < 2) { $('#cops').focus(); return toast('Coloque pelo menos duas opções, uma por linha.'); } setState(await api(`g/${gid}/op`, { op: 'comb.nova', id, tipo: e, titulo: t, ops: l, multi: !!$('#cmul')?.checked })); ir('combinados', true); toast(e === 'enquete' ? 'Enquete no ar.' : 'Lista criada.', 'Avisar no Whats', () => A.mandacomb({ id })); },
+  async maisop(f) { const i = $('#mo-' + f.dataset.id), t = i.value.trim(); if (!t) return i.focus(); setState(await api(`g/${gid}/op`, { op: 'comb.mais', id: f.dataset.id, ops: t.split(',').map(x => x.trim()).filter(Boolean) })); i.value = ''; render(true, true); $('#mo-' + f.dataset.id)?.focus({ preventScroll: true }); },
   comenta: (f, b) => { const text = $('#com').value; $('#com').value = ''; return op({ op: 'entry.comment', id: f.dataset.id, text, flag: b?.value === 'erro' }, b?.value === 'erro' ? 'Avisado. Aparece para todo mundo.' : null).then(ok => { if (!ok && $('#com')) $('#com').value = text; }); },
   async gasto() {
     F.desc = F.desc.trim(); const s = splitDe(F), r = computeShares(F.total, s);
@@ -628,6 +711,7 @@ const E = {
   },
   async pagar() {
     if (!P.total) { $('#ptotal').focus(); return toast('Coloque o valor pago.'); } if (!P.date) return toast('Escolha a data.');
+    { const e = P.id0 && S.entries.find(x => x.id === P.id); if (e && !e.pend && e.total !== P.total && !await confirma(`Mudar de ${brl(e.total)} para ${brl(P.total)}?`, `Esse pagamento já foi confirmado. Mude só se o valor do Pix estava errado. Se foi o gasto que mudou, corrija o gasto e deixe o pagamento como está: a diferença entra sozinha na conta.${P.from === S.me && M(P.to).claimed ? ` Se mudar, ${M(P.to).name} vai ter que confirmar de novo.` : ''}`, 'Mudar mesmo assim')) return; if (!P) return; }
     const falta = P.from === S.me && M(P.to).claimed ? M(P.to).name : '', aqui = location.hash, res = await lancar({ op: 'pay.save', id: P.id, ...(P.id0 && { baseRev: P.baseRev }), from: P.from, to: P.to, total: P.total, date: P.date }); if (location.hash === aqui) { P = null; voltar(); } else render(true);
     toast(res === 'junto' ? JUNTO : res === 'ok' ? falta ? `Avisado. Quando ${falta} confirmar, a dívida some.` : 'Pagamento registrado.' : 'Sem internet. Ficou guardado neste celular e sobe sozinho.');
   },
