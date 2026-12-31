@@ -1,5 +1,5 @@
 // Peças usadas por todas as telas
-import { ic } from './icons.js';
+import { ic } from './icons.js'; import { nomesDe } from './texto.js';
 export const app = document.getElementById('app'), $ = s => app.querySelector(s);
 export const esc = s => String(s ?? '').replace(/[&<>"'`]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' })[c]);
 export const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } }, limpa(tudo) { try { for (const k of Object.keys(localStorage)) if (k.startsWith('racha_') && (tudo || !k.startsWith('racha_fila_'))) localStorage.removeItem(k); } catch {} }, // o que espera internet só sai se a pessoa mandar
@@ -63,13 +63,36 @@ export const barra = (t, extra = '') => `<header class="barra"><button class="re
 export const bolha = (nome, cor, c = '') => `<span class="av c${+cor || 0} ${c}" aria-hidden="true">${esc([...String(nome).trim()][0]?.toUpperCase() || '?')}</span>`;
 export const campo = (id, rot, attrs, dica = '') => `<label class="campo"><span>${rot}</span><input id="${id}" ${attrs}>${dica ? `<small>${dica}</small>` : ''}</label>`;
 
+// Nomes viram etiquetas: escreve, toca em Pôr (ou vírgula, ou Enter) e já escreve o próximo. Colar uma lista também vale.
+const LN = {}, etqs = id => (LN[id] || []).map((n, i) => `<li>${esc(n)}<button type="button" data-etqx="${i}" aria-label="Tirar ${esc(n)}">${ic('fecha', 16)}</button></li>`).join('');
+const pintaE = id => { const u = app.querySelector(`[data-etq="${id}"] ul`); if (u) { u.innerHTML = etqs(id); u.hidden = !LN[id]?.length; } };
+export const nomes = {
+  html: (id, ph, menos = []) => { LN[id] ||= []; nomes.menos[id] = menos; return `<div class="etq" data-etq="${id}"><ul ${LN[id].length ? '' : 'hidden'}>${etqs(id)}</ul><div class="linha"><input type="text" id="${id}" maxlength="400" placeholder="${ph}" aria-label="Nome" autocomplete="off" autocapitalize="words" enterkeyhint="next"><button type="button" class="btn" data-etqp>Pôr</button></div></div>`; },
+  menos: {}, poe(id, txt) { const n = nomesDe(txt, [...nomes.menos[id], ...LN[id]]); LN[id].push(...n); pintaE(id); return n.length; },
+  ler(id) { const i = $('#' + id); if (i?.value.trim()) { nomes.poe(id, i.value); i.value = ''; } return [...LN[id]]; }, limpa(id) { LN[id] = []; pintaE(id); },
+};
+const daEtq = e => e.target.closest?.('[data-etq]'), poeEtq = d => { const i = d.querySelector('input'), id = d.dataset.etq; if (i.value.trim() && !nomes.poe(id, i.value)) toast('Esse nome já está aqui.'); i.value = ''; i.focus(); };
+// Opções: a próxima linha aparece sozinha quando a pessoa escreve na última
+const linhaO = (ph, v = '') => `<div class="opc"><input type="text" maxlength="60" value="${esc(v)}" placeholder="${esc(ph)}" aria-label="Opção" autocomplete="off" enterkeyhint="next"><button type="button" class="x" data-linx aria-label="Tirar" tabindex="-1">${ic('fecha', 20)}</button></div>`;
+export const opcoes = { html: (id, phs, max = 12) => `<div class="opcs" id="${id}" data-max="${max}">${phs.map(p => linhaO(p)).join('')}</div>`, ler: id => [...$('#' + id).querySelectorAll('input')].map(i => i.value.trim()).filter(Boolean), poe(id, l) { $('#' + id).innerHTML = l.map(v => linhaO('Opção', v)).join('') + linhaO('Mais uma'); } };
+const maisL = c => { const l = [...c.querySelectorAll('input')]; if (l.at(-1)?.value.trim() && l.length < +c.dataset.max) c.insertAdjacentHTML('beforeend', linhaO('Mais uma')); };
+app.addEventListener('input', e => { const c = e.target.closest('.opcs'), d = daEtq(e); if (c) maisL(c); else if (d && /[,;]/.test(e.target.value)) poeEtq(d); });
+app.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.isComposing) return; const c = e.target.closest('.opcs'), d = daEtq(e); if (d && e.target.matches('input') && e.target.value.trim()) { e.preventDefault(); poeEtq(d); } else if (c) { const l = [...c.querySelectorAll('input')], n = l[l.indexOf(e.target) + 1]; if (n && e.target.value.trim()) { e.preventDefault(); n.focus(); } } });
+app.addEventListener('paste', e => { const c = e.target.closest('.opcs'), d = daEtq(e), t = e.clipboardData?.getData('text') || ''; if (d && /[\n,;]/.test(t)) { e.preventDefault(); nomes.poe(d.dataset.etq, t); } else if (c && /\n/.test(t.trim())) { e.preventDefault(); const v = opcoes.ler(c.id); opcoes.poe(c.id, [...v, ...t.split('\n').map(x => x.replace(/^\s*[-•*]\s*/, '').trim()).filter(Boolean)].slice(0, +c.dataset.max)); } });
+app.addEventListener('click', e => { const p = e.target.closest('[data-etqp]'), x = e.target.closest('[data-etqx]'), l = e.target.closest('[data-linx]'); if (p) poeEtq(daEtq(e)); else if (x) { const id = daEtq(e).dataset.etq; LN[id].splice(+x.dataset.etqx, 1); pintaE(id); } else if (l) { const c = l.closest('.opcs'); if (c.children.length > 2) l.parentNode.remove(); else l.previousElementSibling.value = ''; maisL(c); } });
+// Cardápio de telas: ícone, título, explicação curta
+export const menu = l => `<ul class="menu">${l.filter(Boolean).map(([i, t, s, h, extra = '']) => `<li>${h[0] === '#' || h[0] === '/' ? `<a href="${h}">` : `<button type="button" data-a="${h}" ${extra}>`}<span class="mi">${ic(i, 22)}</span><span class="cresce"><b>${t}</b>${s ? `<small>${s}</small>` : ''}</span>${ic('vai', 20)}${h[0] === '#' || h[0] === '/' ? '</a>' : '</button>'}</li>`).join('')}</ul>`;
+// Tela comprida: aparece um botão para voltar ao topo
+export const praCima = () => scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'instant' : 'smooth' });
+{ const b = document.createElement('button'); b.id = 'subir'; b.type = 'button'; b.hidden = true; b.setAttribute('aria-label', 'Voltar ao topo'); b.innerHTML = ic('sobe', 24); b.onclick = praCima; document.body.append(b); addEventListener('scroll', () => { b.hidden = scrollY < 1100 || !!document.querySelector('.rt,.fotov'); b.classList.toggle('alto', !!$('nav.aba')); }, { passive: true }); }
+
 // Trava o botão enquanto manda, e mostra o erro
 let ocupado = false; export const estaOcupado = () => ocupado;
 export function formularios(E, aoErro) {
   app.addEventListener('submit', async e => {
     e.preventDefault(); const f = e.target, fn = E[f.dataset.f]; if (ocupado || !fn) return; ocupado = true;
     const b = f.querySelector('#salvar') || e.submitter, t = b?.innerHTML; if (b) { b.disabled = true; if (b.id === 'salvar') b.textContent = 'Salvando…'; }
-    document.activeElement?.blur();
+    if (!('fica' in f.dataset)) document.activeElement?.blur(); // quem lança vários seguidos não perde o teclado
     try { await fn(f, e.submitter); } catch (x) { const el = f.querySelector('.erro'); if (el) { el.textContent = x.message; el.scrollIntoView({ block: 'nearest' }); } else toast(x.message); aoErro?.(x); } finally { ocupado = false; if (b?.isConnected) { b.disabled = false; b.innerHTML = t; } }
   });
 }
